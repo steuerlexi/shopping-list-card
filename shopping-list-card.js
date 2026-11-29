@@ -1,4 +1,4 @@
-// Shopping List Card v2.5.6 — AppDaemon backend edition (local SVG icons).
+// Shopping List Card v2.5.8 — AppDaemon backend edition (local SVG icons).
 //
 // Source of truth is not a native HA `todo.*` entity but the AppDaemon
 // middleware backend that publishes `sensor.einkaufsliste_backend`. The card
@@ -21,6 +21,21 @@
 //     the list instead of keeping the stale grouping.
 //   - quantity 0 is no longer rewritten to 1; the edit dialog is removed from
 //     the DOM with the card; the stylesheet is scoped to the host element.
+// v2.5.8: review findings, part 1.
+//   - Toasts were unreadable: --sl-toast-bg/--sl-toast-text were set on the
+//     ha-card element, but the toast lives on document.body, where those
+//     variables are undefined (transparent background, black text). The
+//     toast style now chains HA theme variables as fallbacks.
+//   - _fireEvent caught only synchronous throws; a rejected callService
+//     promise produced an unhandled rejection with no user feedback.
+//   - A full rebuild while the search input was focused (backend echo from
+//     a second device) dropped the focus — on mobile the keyboard closed.
+//     Focus and caret are now restored onto the rebuilt input.
+//   - Banner-mode category headers had no role/tabindex/aria-expanded, so
+//     sections could not be collapsed by keyboard.
+//   - The "no animated SVG" 404 marker was persisted forever; a later
+//     uploaded categories/animated/*.svg was never discovered. The marker
+//     now expires (24h TTL, storage key slc_no_animated_v2).
 //
 // Config:
 //   type:     custom:shopping-list-card
@@ -297,10 +312,14 @@ class ShoppingListCard extends HTMLElement {
     // for that key on subsequent renders. The set is persisted in localStorage
     // (see _loadNoAnimatedSvg) so a 404 learned in one session is remembered
     // across reloads, and config `probe_animated: false` disables the probe
-    // entirely. Scoped to the animated probe only — item-icon fetches stay
+    // entirely. v2.5.8: the persisted marker now EXPIRES after 24h — a marker
+    // saved forever meant a later-uploaded animated SVG was never discovered.
+    // Scoped to the animated probe only — item-icon fetches stay
     // uncached-on-404 so newly uploaded /items/*.svg files show up without a
     // forced refresh.
     this._noAnimatedSvg = new Set();
+    this._noAnimatedTtlMs = 24 * 3600 * 1000;
+    this._loadNoAnimatedSvg();
 
     // Persistent icon cache (survives page reloads / app restarts). Stores
     // ONLY successful (HTTP 200) SVG texts keyed by URL in localStorage, so
@@ -318,7 +337,6 @@ class ShoppingListCard extends HTMLElement {
     this._pCacheTtlMs = 7 * 24 * 3600 * 1000;
     this._persistentSvg = null;     // Map<url, text>, lazy-loaded
     this._persistTimer = null;
-    this._loadNoAnimatedSvg();
 
     // Short-TTL negative cache for item-icon 404s. When an /items/*.svg URL
     // 404s, remember it for _negCacheTtlMs so subsequent renders skip the
@@ -673,11 +691,23 @@ class ShoppingListCard extends HTMLElement {
   _loadNoAnimatedSvg() {
     // Restore the per-key "no animated variant" set from localStorage so 404s
     // learned in a previous session are not re-probed on every full render.
+    // v2.5.8: entries carry a timestamp and EXPIRE after _noAnimatedTtlMs
+    // (24h). The v1 format stored a bare key list forever — a later-uploaded
+    // categories/animated/*.svg was never discovered until the key was
+    // removed by hand. Expired (or unparsable) blobs are dropped so the
+    // probe replays once and re-learns the state from the live server.
     try {
-      const raw = localStorage.getItem("slc_no_animated_v1");
+      const raw = localStorage.getItem("slc_no_animated_v2");
       if (raw) {
-        const arr = JSON.parse(raw);
-        if (Array.isArray(arr)) for (const k of arr) this._noAnimatedSvg.add(k);
+        const parsed = JSON.parse(raw);
+        const fresh = parsed && typeof parsed.ts === "number"
+          && (Date.now() - parsed.ts) <= this._noAnimatedTtlMs
+          && Array.isArray(parsed.keys);
+        if (fresh) {
+          for (const k of parsed.keys) this._noAnimatedSvg.add(k);
+        } else {
+          localStorage.removeItem("slc_no_animated_v2");
+        }
       }
     } catch (e) { /* private mode / quota — degrade to RAM-only */ }
   }
@@ -686,7 +716,8 @@ class ShoppingListCard extends HTMLElement {
     if (this._noAnimatedSvg.has(key)) return;
     this._noAnimatedSvg.add(key);
     try {
-      localStorage.setItem("slc_no_animated_v1", JSON.stringify([...this._noAnimatedSvg]));
+      localStorage.setItem("slc_no_animated_v2",
+        JSON.stringify({ ts: Date.now(), keys: [...this._noAnimatedSvg] }));
     } catch (e) { /* ignore — RAM set still works for this session */ }
   }
 
@@ -1194,12 +1225,13 @@ class ShoppingListCard extends HTMLElement {
       // Try animated variant first (if not already known-missing for this key),
       // then static local SVG, then built-in fallback. Inline loading enables
       // CSS/SMIL animations inside the SVG. The per-key _noAnimatedSvg set
-      // (persisted in localStorage) skips the animated probe once it has 404'd,
-      // so later renders — and later sessions — go straight to the static URL
-      // instead of replaying the 404 for every category header. The
-      // `probe_animated: false` config flag disables the probe entirely, which
-      // is useful once you know no animated variants exist and want to skip
-      // the initial 404 round-trips altogether.
+      // (persisted in localStorage, expires after 24h — see _loadNoAnimatedSvg)
+      // skips the animated probe once it has 404'd, so later renders — and
+      // later sessions — go straight to the static URL instead of replaying
+      // the 404 for every category header. The `probe_animated: false`
+      // config flag disables the probe entirely, which is useful once you
+      // know no animated variants exist and want to skip the initial 404
+      // round-trips altogether.
       const probeAnimated = this.config?.probe_animated !== false;
       const tryAnimated = probeAnimated && !this._noAnimatedSvg.has(key);
       const animatedUrl = tryAnimated ? `${base}/categories/animated/${key}.svg` : null;
@@ -1285,7 +1317,13 @@ class ShoppingListCard extends HTMLElement {
   _showToast(msg) {
     const toast = document.createElement("div");
     toast.textContent = msg;
-    toast.style.cssText = "position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--sl-toast-bg);color:var(--sl-toast-text);padding:10px 18px;border-radius:24px;font-size:14px;z-index:800;opacity:0;transition:opacity 0.3s ease;";
+    // v2.5.8: the toast is appended to document.body, OUTSIDE the ha-card
+    // this card renders. The --sl-toast-* variables used to be set on the
+    // card element only, so at body level they were undefined — the toast
+    // rendered as black text on a transparent background and was
+    // unreadable. Chain the HA theme variables as fallbacks so the toast
+    // works both standalone and when --sl-toast-* is themed on :root.
+    toast.style.cssText = "position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--sl-toast-bg, var(--secondary-background-color, #333));color:var(--sl-toast-text, var(--text-primary-color, #fff));padding:10px 18px;border-radius:24px;font-size:14px;z-index:800;opacity:0;transition:opacity 0.3s ease;";
     document.body.appendChild(toast);
     requestAnimationFrame(() => toast.style.opacity = "1");
     setTimeout(() => {
@@ -1315,13 +1353,23 @@ class ShoppingListCard extends HTMLElement {
       return;
     }
     const payload = this._compactPayload(eventType, data);
+    // v2.5.8: callService returns a promise. The old try/catch only caught
+    // synchronous throws, so a rejected promise (HA rejected the call, no
+    // connection, bad auth) turned into an unhandled rejection without the
+    // user ever seeing a toast.
+    const fail = (e) => {
+      console.warn("Shopping List Card: command send failed", eventType, e);
+      this._showToast("Fehler: " + (e?.message || "Befehl fehlgeschlagen"));
+    };
     const call = (fn) => {
+      let result;
       try {
-        fn();
+        result = fn();
       } catch (e) {
-        console.warn("Shopping List Card: command send failed", eventType, e);
-        this._showToast("Fehler: " + (e.message || "Befehl fehlgeschlagen"));
+        fail(e);
+        return;
       }
+      if (result && typeof result.catch === "function") result.catch(fail);
     };
 
     if (typeof this._hass.callService === "function") {
@@ -1707,6 +1755,12 @@ class ShoppingListCard extends HTMLElement {
     // scoped, so every header click threw "chevron is not defined".
     const chevron = this._mdiEl("chevron-down", 18, "");
     chevron.classList.add("sl-chevron");
+    // v2.5.8: keyboard access is set for BOTH header styles. The banner
+    // branch used to skip role/tabindex/aria-expanded, making sections
+    // impossible to collapse by keyboard in banner mode.
+    header.setAttribute("role", "button");
+    header.setAttribute("tabindex", "0");
+    header.setAttribute("aria-expanded", "true");
     if (useBanner) {
       // Banner-style category header: animated background image + dark overlay,
       // ensuring count/chevron remain readable. Fixed aspect-ratio via CSS class
@@ -1749,9 +1803,6 @@ class ShoppingListCard extends HTMLElement {
       catWrap.appendChild(header);
     } else {
       header.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid var(--sl-border);cursor:pointer;user-select:none;";
-      header.setAttribute("role", "button");
-      header.setAttribute("tabindex", "0");
-      header.setAttribute("aria-expanded", "true");
       const catIconSize = showCatLabels ? 20 : 28;
       const catIconWrap = document.createElement("div");
       catIconWrap.style.cssText = `display:flex;align-items:center;justify-content:center;color:${catColor};`;
@@ -1993,6 +2044,11 @@ class ShoppingListCard extends HTMLElement {
       // Chevron is declared early so the collapse toggle can reference it.
       const chevron = this._mdiEl("chevron-down", 16, "");
       chevron.classList.add("sl-chevron");
+      // v2.5.8: keyboard access for both header styles (the banner branch
+      // used to skip these, see _renderCategory).
+      header.setAttribute("role", "button");
+      header.setAttribute("tabindex", "0");
+      header.setAttribute("aria-expanded", "true");
 
       if (useBanner) {
         header.className = "sl-header sl-banner-header";
@@ -2009,9 +2065,6 @@ class ShoppingListCard extends HTMLElement {
         header.appendChild(overlay);
       } else {
         header.style.cssText = "display:flex;align-items:center;gap:8px;padding:" + headerPadding + ";border-bottom:1px solid var(--sl-border);cursor:pointer;user-select:none;";
-        header.setAttribute("role", "button");
-        header.setAttribute("tabindex", "0");
-        header.setAttribute("aria-expanded", "true");
       }
 
       const catIconWrap = document.createElement("div");
@@ -2285,7 +2338,26 @@ class ShoppingListCard extends HTMLElement {
     // (click/touch/contextmenu/press). The card element is rebuilt on full
     // renders, so binding here keeps the delegation chain tied to the live DOM.
     this._bindCardEvents(card);
+    // v2.5.8: a full rebuild replaces the search bar wholesale. If the user
+    // was typing while a backend echo arrived (a second device added an item),
+    // the focus and the caret were silently lost — on mobile the keyboard
+    // closed mid-word. Remember focus + caret and restore them onto the
+    // rebuilt input.
+    const prevInput = this.querySelector(".sl-search input");
+    const hadSearchFocus = !!prevInput && document.activeElement === prevInput;
+    const selStart = prevInput ? prevInput.selectionStart : null;
+    const selEnd = prevInput ? prevInput.selectionEnd : null;
     this.replaceChildren(card);
+    if (hadSearchFocus) {
+      const newInput = card.querySelector(".sl-search input");
+      if (newInput) {
+        newInput.focus();
+        if (selStart != null) {
+          try { newInput.setSelectionRange(selStart, selEnd == null ? selStart : selEnd); }
+          catch (e) { /* defensive: input types without selection support */ }
+        }
+      }
+    }
     this._pruneStaleModal();
     // Kick off a background warmup of the persistent SVG cache in idle time
     // so the next render and scrolling offscreen tiles hit only the cache.

@@ -43,6 +43,12 @@ Shadow-DOM-Grenzen. Ein DOM-Emulator bildet das nicht ab.
 | Test | Verhindert |
 |---|---|
 | `test_two_identical_commands_are_both_executed` | Der Input-Kanal wird nach jedem Befehl geleert. Sonst erzeugt der nächste identische Befehl denselben Entity-Wert, HA feuert kein `state_changed` und der Befehl geht **still** verloren (Symptom: der zweite Klick auf denselben Artikel ging nicht). |
+| `test_handler_exception_still_clears_the_input` | v2.5.8: Eine Exception **im Handler** (Bug, korrupte Persistenz) uebersprang das Leeren des Kanals — derselbe Fehlermodus wie oben, nur ueber den Fehlerpfad. try/finally schliesst ihn. |
+| `test_stale_command_input_is_discarded_on_startup` | v2.5.8: Ein Befehl, der waehrend eines AppDaemon-Restarts im Kanal klebte, feuert nie `listen_state` und blockiert den Kanal fuer den naechsten **identischen** Befehl. Der Startup-Discard leert den Kanal ohne Ausfuehrung. |
+| `test_toast_is_readable_outside_the_card` | v2.5.8: `--sl-toast-bg` wurde auf der ha-card gesetzt, der Toast haengt aber an `document.body` — transparenter Hintergrund, unlesbarer Text. |
+| `test_search_input_keeps_focus_across_full_rebuild` | v2.5.8: Ein Backend-Echo waehrend der Suche (zweites Geraet fuegt hinzu) baute die Searchbar neu — Fokus und Caret weg, auf dem Tablet klappt die Tastatur zu. |
+| `test_banner_headers_are_keyboard_accessible` | v2.5.8: Im Banner-Modus fehlten role/tabindex/aria-expanded am Kategorie-Header — Sektionen waren per Tastatur nicht einklappbar. |
+| `test_no_animated_negative_cache_expires` | v2.5.8: Die 404-Markierung fuer animated SVGs wurde ohne TTL **fuer immer** in localStorage gespeichert — ein spaeter hochgeladenes `categories/animated/*.svg` wurde nie entdeckt. |
 | `test_call_service_uses_a_single_service_string` | AppDaemon erwartet **einen** `"<domain>/<service>"`-String. Zwei positionale Argumente werfen `not enough values to unpack`. |
 | `test_malformed_payload_does_not_crash` | Ein kaputter Befehl darf den Handler nicht abbrechen — sonst bleibt der Input dirty. |
 | `test_category_collapse_works` | Der Chevron war in beiden Branches des Banner-Checks deklariert, aber im umgebenden Scope verwendet → `ReferenceError` bei jedem Klick. |

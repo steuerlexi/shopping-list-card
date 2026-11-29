@@ -96,6 +96,13 @@ class FakeBackend(backend.EinkaufslisteBackend):
             self._input_value = kwargs.get("value")
         return None
 
+    def get_state(self, entity_id=None, **kwargs):
+        """Wie AppDaemon: aktueller Entity-Wert. Der Stub kennt nur den
+        Command-Kanal - fuer alles andere gibt es None (Entity unbekannt)."""
+        if entity_id == backend.COMMAND_INPUT:
+            return self._input_value
+        return None
+
     def log(self, message, level="INFO", **kwargs):
         self.logs.append((level, str(message)))
 
@@ -200,15 +207,39 @@ def browser(chromium_path):
 
 @pytest.fixture
 def page(browser, card_source):
-    """Leere Seite mit der Card geladen, aber ohne hass-Daten."""
+    """Seite mit der Card, geladen ueber eine echte HTTP-Origin.
+
+    about:blank ist eine opaque origin - localStorage ist dort gesperrt
+    (SecurityError). Die Card faengt das ab und degradiert auf RAM-Caches,
+    aber Tests, die den Storage seeden muessen, brauchen eine echte
+    Origin. Playwrights route.fulfill liefert eine, ohne einen echten
+    Server zu starten.
+    """
     ctx = browser.new_context(viewport={"width": 1000, "height": 1600})
     page = ctx.new_page()
-    page.set_content(
+    # Alle Nebrequests (mapping.json, /local/**.svg) still mit 204/leer
+    # erfuellen: unter about:blank waren Icon-Fetches stumme JS-Fehler,
+    # ueber http://localhost waeren es Console-Errors (ERR_CONNECTION_
+    # REFUSED), die test_no_console_errors_on_load faelschlich rot
+    # machen. 204 ist 2xx -> r.ok, und die Json-/SVG-Parser laufen in
+    # ihre ohnehin vorhandenen Fallback-Ketten. Route-Registrierung ist
+    # LIFO: der card-test-Route unten gewinnt fuer das HTML-Dokument.
+    page.route(
+        "**/*",
+        lambda route: route.fulfill(status=204, body=""),
+    )
+    html = (
         "<!DOCTYPE html><html><body>"
         "<shopping-list-card id='card'></shopping-list-card>"
         f"<script>{card_source}</script>"
         "</body></html>"
     )
+    page.route(
+        "**/card-test.html",
+        lambda route: route.fulfill(
+            content_type="text/html; charset=utf-8", body=html),
+    )
+    page.goto("http://localhost/card-test.html")
     yield page
     ctx.close()
 

@@ -64,6 +64,49 @@ def test_unknown_list_is_logged(bk):
     assert any("unknown list" in msg for _, msg in bk.logs)
 
 
+# ------------------------------------------------ v2.5.8: erlaubte Listen konfigurierbar
+
+def test_apps_yaml_lists_option_extends_allowed_lists(bk):
+    """REGRESSION (v2.5.8): README versprach Multi-List-Support, das Backend
+    hatte ALLOWED_LISTS fest auf "standard" - jede andere Liste wurde still
+    verworfen. `lists:` in apps.yaml erweitert die erlaubte Menge jetzt
+    echt."""
+    bk.args = {"lists": ["edeka", "baumarkt"]}
+    bk._allowed_lists = bk._resolve_allowed_lists()
+    assert bk._clean_list("edeka") == "edeka"
+    assert bk._clean_list("baumarkt") == "baumarkt"
+    # Die Default-Liste bleibt immer erlaubt ...
+    assert bk._clean_list(None) == backend.DEFAULT_LIST
+    # ... und unbekannte Listen bleiben verworfen.
+    assert bk._clean_list("andere-liste") == backend.DEFAULT_LIST
+    assert any("unknown list" in msg for _, msg in bk.logs)
+
+
+def test_lists_option_accepts_a_single_string(bk):
+    bk.args = {"lists": "drogerie"}
+    bk._allowed_lists = bk._resolve_allowed_lists()
+    assert bk._clean_list("drogerie") == "drogerie"
+
+
+def test_lists_option_rejects_garbage(bk):
+    """Muessige Werte duerfen die erlaubte Menge nicht erweitern."""
+    bk.args = {"lists": 42}
+    bk._allowed_lists = bk._resolve_allowed_lists()
+    assert bk._allowed_lists == (backend.DEFAULT_LIST,)
+    bk.args = {"lists": ["ok-liste", None, 7, "  "]}
+    bk._allowed_lists = bk._resolve_allowed_lists()
+    assert bk._clean_list("ok-liste") == "ok-liste"
+    assert bk._clean_list("andere") == backend.DEFAULT_LIST
+
+
+def test_add_to_a_configured_list_lands_on_that_list(bk):
+    bk.args = {"lists": "edeka"}
+    bk._allowed_lists = bk._resolve_allowed_lists()
+    bk.command_json({"e": "add", "d": {"s": "Milch", "l": "edeka"}})
+    assert [i["list"] for i in bk._items] == ["edeka"]
+
+
+
 # ----------------------------------------------------------------- Quantity
 
 @pytest.mark.parametrize("raw,expected", [

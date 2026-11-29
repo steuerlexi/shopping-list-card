@@ -1,5 +1,5 @@
 """
-AppDaemon backend for the Shopping-List-Card (v2.5.6).
+AppDaemon backend for the Shopping-List-Card (v2.5.8).
 
 Replaces the native HA `todo` shopping_list integration as the source of truth
 for the shopping list. The card talks to this backend exclusively via HA events
@@ -83,6 +83,9 @@ ICON_RE = re.compile(r"^[0-9A-Fa-f]{4,6}$")
 
 # Lists that may be addressed. The command channel is writable by any HA user,
 # so an unvalidated "list" value would let a user read or wipe other lists.
+# The default is just the standard list; apps.yaml can extend the set:
+#   einkaufsliste_backend:
+#     lists: [edeka, baumarkt]
 ALLOWED_LISTS = (DEFAULT_LIST,)
 # OpenMoji HEX codepoints + category colors, aligned with artikel_katalog.json.
 # Used only when the catalog file is missing/corrupt; the real catalog is the
@@ -108,6 +111,11 @@ class EinkaufslisteBackend(hass.Hass):
     _norm_cache = {}
     _singularize_cache = {}
 
+    # Lists that may be addressed. Class default so instances that never ran
+    # initialize() (the test harness) still validate; initialize() overrides
+    # it with the apps.yaml-configured set.
+    _allowed_lists = ALLOWED_LISTS
+
     # ------------------------------------------------------------------ init
 
     def initialize(self):
@@ -127,6 +135,14 @@ class EinkaufslisteBackend(hass.Hass):
 
         self._load_catalog()
         self._load_list()
+        self._allowed_lists = self._resolve_allowed_lists()
+
+        # A command that was left in the input_text channel while the app was
+        # down (HA restart, AppDaemon redeploy, crash) never fired listen_state
+        # — and blocks the channel: the next IDENTICAL command produces the
+        # same entity value, no state_changed fires, and the command is
+        # silently dropped. Clear the channel before we start listening.
+        self._discard_stale_command()
 
         self.listen_event(self._on_add, "einkaufsliste_add")
         self.listen_event(self._on_remove, "einkaufsliste_remove")
@@ -182,6 +198,34 @@ class EinkaufslisteBackend(hass.Hass):
             return dedicated
         except OSError:
             return "/config"
+
+    def _resolve_allowed_lists(self):
+        """The set of list ids the command channel may address.
+
+        `lists:` in apps.yaml extends the allowed set (string = one list,
+        list/tuple = many). The default list is ALWAYS allowed; garbage
+        entries are logged and skipped, never merged into the set — the set
+        is a security boundary (an unvalidated "list" would let a user read
+        or wipe another user's list).
+        """
+        allowed = {DEFAULT_LIST}
+        raw = None
+        if hasattr(self, "args"):
+            raw = self.args.get("lists")
+        if isinstance(raw, str):
+            raw = [raw]
+        if raw is not None:
+            if not isinstance(raw, (list, tuple)):
+                self.log("ignoring invalid lists option %r "
+                         "(expected a list of strings)" % (raw,), level="WARNING")
+            else:
+                for lst in raw:
+                    if isinstance(lst, str) and lst.strip():
+                        allowed.add(lst.strip())
+                    else:
+                        self.log("ignoring invalid lists entry %r" % (lst,),
+                                 level="WARNING")
+        return tuple(sorted(allowed))
 
     # ------------------------------------------------------------- persistence
 
@@ -459,9 +503,9 @@ class EinkaufslisteBackend(hass.Hass):
         if not isinstance(raw, str):
             return DEFAULT_LIST
         lst = raw.strip()
-        if lst not in ALLOWED_LISTS:
+        if lst not in self._allowed_lists:
             self.log("rejecting unknown list %r (allowed: %s)"
-                     % (lst, ", ".join(ALLOWED_LISTS)), level="WARNING")
+                     % (lst, ", ".join(self._allowed_lists)), level="WARNING")
             return DEFAULT_LIST
         return lst
 
@@ -705,24 +749,33 @@ class EinkaufslisteBackend(hass.Hass):
         # The compact form exists because Home Assistant caps input_text at 255
         # characters and silently discards longer values.
         event_type, payload = self._parse_command(data)
-        if event_type == "einkaufsliste_add":
-            self._on_add(event_type, payload)
-        elif event_type == "einkaufsliste_remove":
-            self._on_remove(event_type, payload)
-        elif event_type == "einkaufsliste_toggle":
-            self._on_toggle(event_type, payload)
-        elif event_type == "einkaufsliste_update":
-            self._on_update(event_type, payload)
-        elif event_type == "einkaufsliste_clear_completed":
-            self._on_clear_completed(event_type, payload)
-        elif event_type == "einkaufsliste_clear_all":
-            self._on_clear_all(event_type, payload)
-        elif event_type == "einkaufsliste_reload_catalog":
-            self._on_reload_catalog(event_type, payload)
-        else:
-            self.log("command input unknown event: %s" % event_type, level="WARNING")
-
-        self._clear_command_input()
+        # v2.5.8: the clear MUST happen even when a handler raises. Without
+        # the finally, an exception inside a handler (a bug, or corrupt
+        # persisted data like quantity: null) skipped _clear_command_input,
+        # the channel stayed dirty, and the next IDENTICAL command produced
+        # the same entity value — no state_changed, silently dropped. The
+        # v2.5.7 fix only covered the success path; this closes it for all.
+        # The exception itself propagates: AppDaemon logs the traceback, so
+        # the failure stays visible.
+        try:
+            if event_type == "einkaufsliste_add":
+                self._on_add(event_type, payload)
+            elif event_type == "einkaufsliste_remove":
+                self._on_remove(event_type, payload)
+            elif event_type == "einkaufsliste_toggle":
+                self._on_toggle(event_type, payload)
+            elif event_type == "einkaufsliste_update":
+                self._on_update(event_type, payload)
+            elif event_type == "einkaufsliste_clear_completed":
+                self._on_clear_completed(event_type, payload)
+            elif event_type == "einkaufsliste_clear_all":
+                self._on_clear_all(event_type, payload)
+            elif event_type == "einkaufsliste_reload_catalog":
+                self._on_reload_catalog(event_type, payload)
+            else:
+                self.log("command input unknown event: %s" % event_type, level="WARNING")
+        finally:
+            self._clear_command_input()
 
     @staticmethod
     def _parse_command(data):
@@ -770,6 +823,33 @@ class EinkaufslisteBackend(hass.Hass):
                               entity_id=COMMAND_INPUT, value="")
         except Exception as e:
             self.log("failed to clear command input: %s" % e, level="WARNING")
+
+    def _discard_stale_command(self):
+        """Drop a command left in the channel while the app was not running.
+
+        If AppDaemon restarts (deploy, crash, add-on restart) with a command
+        still in input_text.einkaufsliste_command, that value never fired
+        listen_state. It now BLOCKS the channel: the next identical command
+        produces the same entity value, Home Assistant fires no state_changed,
+        and the command is silently swallowed (the v2.5.7 failure mode).
+        Called once from initialize() — the stale value is cleared WITHOUT
+        being executed, because we cannot know whether it already ran.
+        """
+        try:
+            current = self.get_state(COMMAND_INPUT)
+        except Exception as e:
+            # Reading state before HA is fully connected must not kill init.
+            self.log("could not read command input for stale check: %s" % e,
+                     level="WARNING")
+            return
+        if current is None:
+            return  # entity missing / not readable — nothing to discard
+        current = str(current).strip()
+        if not current:
+            return
+        self.log("discarding stale command input from before startup: %s"
+                 % current, level="WARNING")
+        self._clear_command_input()
 
     def _on_import(self, event_name, data, **kwargs):
         """One-shot migration from a native todo entity (default todo.einkaufsliste)."""

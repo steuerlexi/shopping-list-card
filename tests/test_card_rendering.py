@@ -166,6 +166,162 @@ def test_quantity_zero_is_not_rewritten_to_one(page):
     assert qty == "0"
 
 
+# ------------------------------------------------- v2.5.8: Toast-Lesbarkeit
+
+def test_toast_is_readable_outside_the_card(page):
+    """REGRESSION: --sl-toast-bg/--sl-toast-text wurden auf der ha-card
+    gesetzt, der Toast haengt aber an document.body. Ausserhalb der Card
+    sind die Variablen undefiniert -> transparenter Hintergrund, schwarze
+    Schrift: der Toast war unsichtbar."""
+    attach_hass(page)
+    result = page.evaluate(
+        """() => {
+            document.getElementById('card')._showToast('Testfehler');
+            const toast = [...document.body.querySelectorAll('div')]
+                .find(d => d.textContent === 'Testfehler');
+            if (!toast) return { found: false };
+            const cs = getComputedStyle(toast);
+            return { found: true, bg: cs.backgroundColor, color: cs.color };
+        }""")
+    assert result["found"], "Toast wurde nicht gerendert"
+    assert result["bg"] not in ("rgba(0, 0, 0, 0)", "transparent"), \
+        "Toast-Hintergrund ist transparent - der Toast ist unlesbar"
+    # Der Text muss sich vom Hintergrund abheben (nicht schwarz auf schwarz).
+    assert result["color"] != result["bg"]
+
+
+# --------------------------------- v2.5.8: Suchfeld-Fokus ueberlebt Rebuild
+
+def test_search_input_keeps_focus_across_full_rebuild(page):
+    """REGRESSION: ein Backend-Echo waehrend der Suche (zweiter User fuegt
+    hinzu) loeste einen Full-Render aus. Die Searchbar wird dabei komplett
+    neu gebaut -> Fokus weg, auf dem Tablet klappt die Tastatur zu."""
+    attach_hass(page)
+    page.evaluate(
+        """() => {
+            window.__hass = document.getElementById('card')._hass;
+            const input = document.querySelector('.sl-search input');
+            input.focus();
+            input.value = 'mil';
+            input.setSelectionRange(3, 3);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }""")
+    page.wait_for_timeout(400)
+    focused_before = page.evaluate(
+        "() => document.activeElement === document.querySelector('.sl-search input')")
+    assert focused_before, "Setup: das Suchfeld muss fokussiert sein"
+    # Backend-Echo simulieren: neuer Artikel -> neuer Fingerprint ->
+    # Full-Render waehrend der Suche (der Suchfilter erzwingt den Full-Pfad).
+    page.evaluate(
+        """() => {
+            const card = document.getElementById('card');
+            const old = window.__hass;
+            const st = old.states['sensor.einkaufsliste_backend'];
+            const newSt = { ...st, last_changed: String(Date.now()),
+                            last_updated: String(Date.now()),
+                            attributes: { ...st.attributes,
+                                items: [...st.attributes.items,
+                                    { uid: 'u9', summary: 'Bananen',
+                                      status: 'needs_action', quantity: 1,
+                                      category: 'Obst & Gemüse', icon: '1F34C',
+                                      list: 'standard' }] } };
+            card.hass = { ...old,
+                states: { ...old.states,
+                          'sensor.einkaufsliste_backend': newSt } };
+        }""")
+    page.wait_for_timeout(600)
+    result = page.evaluate(
+        """() => {
+            const input = document.querySelector('.sl-search input');
+            return { focused: document.activeElement === input,
+                     text: input ? input.value : null,
+                     caret: input ? input.selectionStart : null };
+        }""")
+    assert result["focused"], \
+        "der Full-Render hat dem Suchfeld den Fokus geraubt (Tastatur klappt zu)"
+    assert result["text"] == "mil", "der Suchtext wurde nicht wiederhergestellt"
+    assert result["caret"] == 3, "die Caret-Position wurde nicht wiederhergestellt"
+
+
+# -------------------------------------- v2.5.8: Banner-Header tastaturfaehig
+
+def test_banner_headers_are_keyboard_accessible(page):
+    """REGRESSION: im category_banner_mode fehlten role/tabindex/
+    aria-expanded am Kategorie-Header (nur der Standard-Zweig setzte sie)
+    -> die Sektionen liessen sich per Tastatur nicht mehr einklappen."""
+    attach_hass(page)
+    # Banner-Modus + Fingerprint-Change erzwingt einen Full-Render.
+    page.evaluate(
+        """() => {
+            const card = document.getElementById('card');
+            card.setConfig({ entity: 'sensor.einkaufsliste_backend',
+                             title: 'T', category_banner_mode: true });
+            window.__hass = card._hass;
+            const old = window.__hass;
+            const st = old.states['sensor.einkaufsliste_backend'];
+            const newSt = { ...st, last_changed: String(Date.now()),
+                            last_updated: String(Date.now()),
+                            attributes: { ...st.attributes,
+                                items: [...st.attributes.items,
+                                    { uid: 'u9', summary: 'Bananen',
+                                      status: 'needs_action', quantity: 1,
+                                      category: 'Obst & Gemüse', icon: '1F34C',
+                                      list: 'standard' }] } };
+            card.hass = { ...old,
+                states: { ...old.states,
+                          'sensor.einkaufsliste_backend': newSt } };
+        }""")
+    page.wait_for_timeout(600)
+    headers = page.evaluate(
+        """() => [...document.querySelectorAll('.sl-banner-header')].map(h => ({
+            role: h.getAttribute('role'),
+            tabindex: h.getAttribute('tabindex'),
+            ariaExpanded: h.getAttribute('aria-expanded'),
+        }))""")
+    assert headers, "keine Banner-Header gerendert - Setup pruefen"
+    for i, h in enumerate(headers):
+        assert h["role"] == "button", f"Banner-Header {i}: role fehlt"
+        assert h["tabindex"] == "0", f"Banner-Header {i}: tabindex fehlt"
+        assert h["ariaExpanded"] == "true", f"Banner-Header {i}: aria-expanded fehlt"
+
+
+# --------------------------- v2.5.8: negativer Animated-SVG-Cache verfaellt
+
+def test_no_animated_negative_cache_expires(page):
+    """REGRESSION: die 404-Markierung fuer animated SVGs wurde ohne TTL
+    fuer immer in localStorage gespeichert. Ein spaeter hochgeladenes
+    categories/animated/*.svg wurde NIE entdeckt, bis man den Key manuell
+    loeschte. Der Eintrag muss nach der TTL verfallen."""
+    page.evaluate(
+        """() => {
+            // Abgelaufener Eintrag: vor 3 Tagen markiert (TTL ist 24h).
+            localStorage.setItem('slc_no_animated_v2',
+                JSON.stringify({ ts: Date.now() - 3 * 24 * 3600 * 1000,
+                                 keys: ['obst_gemuese'] }));
+            const card = document.getElementById('card');
+            card._noAnimatedSvg.clear();
+            card._loadNoAnimatedSvg();
+            return card._noAnimatedSvg.size;
+        }""")
+    expired = page.evaluate(
+        "() => document.getElementById('card')._noAnimatedSvg.size")
+    assert expired == 0, \
+        "ein abgelaufener 404-Eintrag wurde nicht verworfen - " \
+        "hochgeladene animated SVGs blieben fuer immer unsichtbar"
+    # Frischer Eintrag bleibt (kein 404-Sturm bei jedem Render).
+    page.evaluate(
+        """() => {
+            localStorage.setItem('slc_no_animated_v2',
+                JSON.stringify({ ts: Date.now(), keys: ['obst_gemuese'] }));
+            const card = document.getElementById('card');
+            card._noAnimatedSvg.clear();
+            card._loadNoAnimatedSvg();
+        }""")
+    fresh = page.evaluate(
+        "() => document.getElementById('card')._noAnimatedSvg.has('obst_gemuese')")
+    assert fresh, "ein frischer 404-Eintrag muss den Probe weiter ueberspringen"
+
+
 # ----------------------------------------------------------------- Struktur
 
 def test_custom_element_registration_is_guarded(page):

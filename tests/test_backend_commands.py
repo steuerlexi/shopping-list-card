@@ -128,6 +128,58 @@ def test_call_service_uses_a_single_service_string(bk):
 
 # ------------------------------------------------------------- Robustheit
 
+def test_handler_exception_still_clears_the_input(bk, monkeypatch):
+    """REGRESSION (v2.5.8): der try/finally um die Handler fehlte. Eine
+    Exception IM Handler (z. B. korrupte quantity in der persistierten
+    Liste) uebersprang _clear_command_input() -> der Kanal blieb dirty und
+    der naechste identische Befehl wurde still geschluckt - derselbe
+    Fehlermodus, den v2.5.7 fuer den Erfolgsfall behoben hatte."""
+    def boom(event_name, data, **kwargs):
+        raise RuntimeError("handler explodiert")
+
+    monkeypatch.setattr(bk, "_on_add", boom)
+    with pytest.raises(RuntimeError):
+        bk.command_json({"e": "add", "d": {"s": "Milch"}})
+    assert bk._items == [], "der explodierte Handler hat trotzdem ein Item angelegt"
+    assert bk.services, "der Input wurde trotz Exception nicht geleert"
+    assert bk.services[-1]["domain"] == "input_text"
+    assert bk.services[-1]["data"].get("value") == "", \
+        "der Kanal ist nach der Exception dirty - der naechste Befehl geht verloren"
+
+
+def test_stale_command_input_is_discarded_on_startup(bk):
+    """REGRESSION (v2.5.8): ein Befehl, der waehrend eines AppDaemon-Restarts
+    im Kanal liegen blieb, feuert nie listen_state. Er blockiert den Kanal,
+    bis ein ANDERER Befehl vorbeikommt - der naechste identische Befehl
+    wird still geschluckt. Beim Start muss der Kanal gelehrt werden."""
+    bk._input_value = '{"e": "add", "d": {"s": "Milch"}}'
+    bk._discard_stale_command()
+    assert bk._items == [], "der stale Befehl wurde ausgefuehrt statt verworfen"
+    assert bk.services and bk.services[-1]["data"].get("value") == "", \
+        "der stale Befehl wurde nicht aus dem Kanal entfernt"
+    assert any("stale" in msg.lower() for _, msg in bk.logs)
+
+
+def test_identical_command_after_stale_discard_is_executed(bk):
+    """Der eigentliche Symptom-Fix: nach dem Discard muss derselbe Befehl,
+    der vorher im Kanal klebte, normal ankommen (kein state_changed-Fall
+    fuer HA, kein dropped im Harness)."""
+    raw = json.dumps({"e": "add", "d": {"s": "Milch"}}, ensure_ascii=False)
+    bk._input_value = raw
+    bk._discard_stale_command()
+    bk.command(raw)
+    assert bk.dropped == [], "HA haette den identischen Befehl verworfen"
+    assert len(bk._items) == 1
+    assert bk._items[0]["summary"] == "Milch"
+
+
+def test_startup_discard_leaves_a_clean_channel_untouched(bk):
+    """Ohne stale Befehl darf der Startup-Discard nichts anfassen."""
+    bk._discard_stale_command()
+    assert bk.services == []
+
+
+
 @pytest.mark.parametrize("raw", [
     "[1,2,3]",          # JSON-Array
     '"hello"',          # JSON-String

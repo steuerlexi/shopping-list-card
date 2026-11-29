@@ -17,3 +17,7 @@ einkaufsliste_backend:
   # Default: /config/appdaemon_data/einkaufsliste/  (created automatically)
   # The catalog (artikel_katalog.json) always lives next to the app module.
   # data_dir: /config/appdaemon_data/einkaufsliste
+  # Optional: additional list ids the cards may address (multi-list).
+  # "standard" is always allowed; unknown list ids are rejected server-side
+  # and fall back to "standard". Single string or list of strings.
+  # lists: [edeka, baumarkt]

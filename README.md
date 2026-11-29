@@ -87,10 +87,53 @@ folder of this repo.
      class: EinkaufslisteBackend
      # optional: override where einkaufsliste.json is stored
      # data_dir: /config/appdaemon_data/einkaufsliste
+     # optional: additional lists the cards may address (multi-list).
+     # "standard" is always allowed.
+     # lists: [edeka, baumarkt]
    ```
 4. Restart the AppDaemon add-on (Settings → Apps → AppDaemon → ⋯ → Restart).
 5. Confirm in `appdaemon.log`: `Einkaufsliste backend started (N items,
    catalog …)`. The sensor `sensor.einkaufsliste_backend` now exists.
+
+**Exclude the sensor from the recorder.** The backend publishes the whole
+list into one entity attribute. Home Assistant's recorder refuses attributes
+larger than 16 KB (≈ 70 items — full list incl. `added_at`/`completed_at`)
+and logs a warning on **every** state change once you cross that line. The
+card only ever reads live state, so no history is needed:
+
+```yaml
+# configuration.yaml
+recorder:
+  exclude:
+    entities:
+      - sensor.einkaufsliste_backend
+```
+
+### Multi-Listen
+
+The backend accepts only list ids it knows — an unknown `list` is rejected
+(and logged) and falls back to `standard`, because the command channel is
+writable by every HA user and an open list id would let one user read or
+wipe another user's list. To use more than the default list, list them in
+apps.yaml:
+
+```yaml
+einkaufsliste_backend:
+  module: einkaufsliste_backend
+  class: EinkaufslisteBackend
+  lists: [edeka, baumarkt]   # or a single string: lists: edeka
+```
+
+Then point cards at them:
+
+```yaml
+type: custom:shopping-list-card
+entity: sensor.einkaufsliste_backend
+list: edeka
+```
+
+Every card reads the same sensor but addresses its own list server-side —
+adds, removes and toggles all carry the list id.
 
 > Editing `einkaufsliste_backend.py` hot-reloads automatically (AppDaemon watches
 > the apps dir). Editing `artikel_katalog.json` takes effect after a
@@ -113,7 +156,7 @@ title: "Einkaufen"
 |------|------|---------|-------------|
 | `entity` | string | **required** | Must be `sensor.einkaufsliste_backend` (the AppDaemon sensor). A `todo.*` entity shows a legacy warning. |
 | `title` | string | `"Einkaufen"` | Card title |
-| `list` | string | `"standard"` | List key (multi-list support; default list is `standard`) |
+| `list` | string | `"standard"` | List key. Only lists listed in the backend's apps.yaml `lists:` option are accepted — everything else silently falls back to `standard` (see [Multi-Listen](#multi-listen)). |
 | `color` | string | `"#43A047"` | Active-tile accent color (CSS color) |
 | `icon_map` | object | `{}` | Per-summary icon override, keyed by article name (filename or URL). Takes precedence over the catalog/mapping. |
 | `icon_base_url` | string | `/local/shopping-list-card` | Base path for local SVG icons (items/ and categories/ subfolders) |
@@ -122,6 +165,8 @@ title: "Einkaufen"
 | `category_banner_base_url` | string | `/local/shopping-list-card/categories` | Base path for category banner PNGs |
 | `show_category_labels` | boolean | `true` | Show category names on headers |
 | `category_order` | array | supermarket aisle order | Override category display order |
+| `mirror` | boolean | `true` | Render the "Verfügbar" backlog section under the list. `false` skips it entirely — recommended on weak clients (the kiosk tablet), where the mirror adds ~116 tiles. |
+| `probe_animated` | boolean | `true` | Probe `categories/animated/{key}.svg` for category headers. Set to `false` once you know no animated variants exist — skips the initial 404 round-trips. A learned 404 expires after 24h, so a later-uploaded animated SVG is picked up automatically. |
 
 ### Example
 
