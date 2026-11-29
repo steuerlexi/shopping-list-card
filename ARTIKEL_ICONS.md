@@ -446,6 +446,62 @@ Fixes in bestehenden Einträgen:
 
 ---
 
+## Neue Artikel (Katalog 2026-11-29-b)
+
+Ergänzt nach Auswertung der Alltags-Lücken (Kategorien, die zuvor im
+Backend nicht erkannt wurden). Alle Icons auf der OpenMoji-CDN verifiziert.
+
+| Artikel | Icon (HEX) | Icon-Name | Kategorie |
+|---------|------------|-----------|-----------|
+| Batterien | `1F50B` | Battery | Haushalt & Hygiene |
+| Zahnseide | `1FAA5` | Toothbrush | Haushalt & Hygiene |
+| Wattestäbchen | `1F9F4` | Lotion Bottle | Haushalt & Hygiene |
+| Sonnencreme | `1F9F4` | Lotion Bottle | Haushalt & Hygiene |
+| Rasierschaum | `1FA92` | Razor | Haushalt & Hygiene |
+| Spülschwamm | `1F9FD` | Sponge | Haushalt & Hygiene |
+| Geschirrtabs | `1F9FC` | Soap | Haushalt & Hygiene |
+| Haarspülung | `1F9F4` | Lotion Bottle | Haushalt & Hygiene |
+| Haargel | `1F9FC` | Soap | Haushalt & Hygiene |
+| Vitamine | `1F48A` | Pill | Haushalt & Hygiene |
+| Gewürze | `1F336` | Hot Pepper | Trockenwaren & Vorräte |
+| Cornflakes | `1F33D` | Ear of Corn | Trockenwaren & Vorräte |
+| Müsli | `1F963` | Bowl with Spoon | Trockenwaren & Vorräte |
+| Müsliriegel | `1F36C` | Candy | Trockenwaren & Vorräte |
+| Grieß | `1F33E` | Ear of Rice | Trockenwaren & Vorräte |
+| Zwieback | `1F35E` | Bread | Trockenwaren & Vorräte |
+| Brühwürfel | `1F963` | Bowl with Spoon | Trockenwaren & Vorräte |
+| Chips | `1F358` | Rice Cracker | Trockenwaren & Vorräte |
+| Essiggurken | `1F96B` | Canned Food | Trockenwaren & Vorräte |
+| Oliven | `1FAD9` | Jar | Trockenwaren & Vorräte |
+| Sauerkraut | `1FAD9` | Jar | Trockenwaren & Vorräte |
+| Pudding | `1F36E` | Custard | Milchprodukte & Eier |
+| Ingwer | `1F9C4` | Garlic | Obst & Gemüse |
+| Rhabarber | `1F353` | Strawberry | Obst & Gemüse |
+| Eistee | `1F9CB` | Bubble Tea | Getränke |
+| TK-Beeren | `1FAD0` | Blueberries | Tiefkühlprodukte |
+| Lakritz | `1F36C` | Candy | Sonstiges |
+
+Alias-Ergänzungen in bestehenden Einträgen (diese Runde):
+- Milch: +Sojadrink, Sojamilch
+- Hackfleisch: +Frikadellen, Mett
+- Aufschnitt: +Fleischwurst
+- Fisch: +Brathering
+- Cola: +Spezi, Fassbrause
+- Kuchen: +Hefezopf
+- Zucker: +Fruchtgummi
+- Nüsse: +Erdnussbutter
+- Brokkoli: +Sauerkraut
+- Linsen: +Grüne Bohnen
+- Karotten: +Suppengrün
+- Pommes: -Chips, -Salzstangen; +Kroketten, +Rösti (Chips ist jetzt eigener Eintrag)
+- Shampoo: -Geschirrtabs (eigener Eintrag); Zahnpasta: +Mundspülung (aus Deo)
+- Toilettenpapier: +Kosmetiktücher
+
+Kategorie-Fixes (Backlog und Backend jetzt konsistent):
+- Chips + Salzstangen → Trockenwaren & Vorräte (nicht mehr Tiefkühlprodukte)
+
+---
+
 ## Fallback
 
 Artikel, die in keinem der obigen Mappings erkannt werden, erhalten das Standard-Icon `1F6D2` (Shopping Cart).

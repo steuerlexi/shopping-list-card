@@ -1,6 +1,6 @@
 {
   "name": "shopping-list-card",
-  "version": "2.5.8",
+  "version": "2.5.9",
   "description": "Home Assistant Lovelace custom card for shopping lists with an AppDaemon backend",
   "private": true,
   "scripts": {
