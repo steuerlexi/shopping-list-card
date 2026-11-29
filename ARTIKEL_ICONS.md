@@ -1,6 +1,6 @@
 # Shopping List Card – Artikel & Icon-Mapping
 
-> Stand: 2026-04-26
+> Stand: 2026-11-29
 > Icons: [OpenMoji](https://openmoji.org/library/) (SVG via `https://cdn.jsdelivr.net/npm/openmoji@latest/color/svg/{HEX}.svg`)
 
 ---
@@ -111,10 +111,10 @@
 | Shampoo | `1F9FC` | Soap |
 | Duschgel | `1F9FC` | Soap |
 | Seife | `1F9FC` | Soap |
-| Zahnpasta | `1FAE5` | Toothbrush |
+| Zahnpasta | `1FAA5` | Toothbrush |
 | Waschmittel | `1F9FC` | Soap |
 | Weichspüler | `1F9F5` | Lotion Bottle |
-| Spülmittel | `1FAE7` | Bubbles |
+| Spülmittel | `1F9FD` | Sponge |
 | Schokolade | `1F36B` | Chocolate Bar |
 | Kekse | `1F36A` | Cookie |
 | Chips | `1F35F` | French Fries |
@@ -235,7 +235,7 @@
 | Tortellini | `1F35D` | Spaghetti | Tiefkühlprodukte |
 | Waffeln | `1F367` | Waffle | Tiefkühlprodukte |
 | Wraps | `1F35D` | Spaghetti | Brot & Backwaren |
-| Abwaschbürste | `1FAE7` | Bubbles | Haushalt & Hygiene |
+| Abwaschbürste | `1F9FD` | Sponge | Haushalt & Hygiene |
 | Alufolie | `1F4E6` | Package | Haushalt & Hygiene |
 | Backpapier | `1F4C4` | Page | Haushalt & Hygiene |
 | Bonbons | `1F36C` | Candy | Haushalt & Hygiene |
@@ -276,13 +276,13 @@
 | Rasierschaum | `1FAE6` | Toothbrush | Haushalt & Hygiene |
 | Räucherstäbchen | `1F56F` | Candle | Haushalt & Hygiene |
 | Salbei | `1F33F` | Herb | Haushalt & Hygiene |
-| Spülbürste | `1FAE7` | Bubbles | Haushalt & Hygiene |
+| Spülbürste | `1F9FD` | Sponge | Haushalt & Hygiene |
 | Staubsaugerbeutel | `1F9F9` | Broom | Haushalt & Hygiene |
 | Streichhölzer | `1F522` | Input Numbers | Haushalt & Hygiene |
 | Taschentücher | `1F9FB` | Roll of Paper | Haushalt & Hygiene |
 | Teebaumöl | `1F33F` | Herb | Haushalt & Hygiene |
 | Toilettenreiniger | `1F9F9` | Broom | Haushalt & Hygiene |
-| Zahnbürste | `1FAE5` | Toothbrush | Haushalt & Hygiene |
+| Zahnbürste | `1FAA5` | Toothbrush | Haushalt & Hygiene |
 | Zitronenmelisse | `1F34B` | Lemon | Haushalt & Hygiene |
 | Zündhölzer | `1F522` | Input Numbers | Haushalt & Hygiene |
 | Bubblegum | `1F36C` | Candy | Sonstiges |
@@ -399,6 +399,50 @@ Das Card-interne `iconMap` erkennt zusätzliche Schreibweisen und ordnet sie dem
 | Mais | `1F33D` |
 | Süßkartoffel | `1F360` |
 | Wassermelone | `1F349` |
+
+---
+
+## Neue Artikel (Katalog 2026-11-29)
+
+Hinzugefügt nach Auswertung der Befehlshistorie: Artikel der letzten Wochen,
+die im Katalog fehlten und deshalb in „Sonstiges" landeten.
+
+| Artikel | Icon (HEX) | Icon-Name | Kategorie |
+|---------|------------|-----------|-----------|
+| Wirsing | `1F96C` | Leafy Green | Obst & Gemüse |
+| Spitzkohl | `1F96C` | Leafy Green | Obst & Gemüse |
+| Heidelbeeren | `1FAD0` | Blueberries | Obst & Gemüse |
+| Brombeeren | `1FAD0` | Blueberries | Obst & Gemüse |
+| Cranberry | `1FAD0` | Blueberries | Obst & Gemüse |
+| Feige | `1F346` | Eggplant | Obst & Gemüse |
+| Dill | `1F33F` | Herb | Obst & Gemüse |
+| Petersilie | `1F33F` | Herb | Obst & Gemüse |
+| Brezeln | `1F968` | Pretzel | Brot & Backwaren |
+| Laugencreation | `1F968` | Pretzel | Brot & Backwaren |
+| Aufschnitt | `1F969` | Cut of Meat | Fleisch, Fisch & Alternativen |
+| Salami | `1F953` | Bacon | Fleisch, Fisch & Alternativen |
+| Mortadella | `1F356` | Meat on Bone | Fleisch, Fisch & Alternativen |
+| Bregenwurst | `1F32D` | Hot Dog | Fleisch, Fisch & Alternativen |
+| Bratwürstchen | `bratwurst.svg` | (lokales SVG) | Fleisch, Fisch & Alternativen |
+| Kaviar | `1F96B` | Canned Food | Fleisch, Fisch & Alternativen |
+| Kapern | `1FAD9` | Jar | Trockenwaren & Vorräte |
+| Ketchup | `1FAD9` | Jar | Trockenwaren & Vorräte |
+| Gemüsepfanne | `1F958` | Shallow Pan of Food | Tiefkühlprodukte |
+| Ayran | `1F964` | Cup with Straw | Getränke |
+| Waschmittel | `1F9FC` | Soap | Haushalt & Hygiene |
+| Biobeutel | `1F6CD` | Shopping Bags | Haushalt & Hygiene |
+
+Fixes in bestehenden Einträgen:
+
+- **Zahnpasta**: `1FAE5` (Dotted Line Face — Tippfehler) → `1FAA5` (Toothbrush)
+- **Spülmittel**: `1FAE7` (Bubbles) → `1F9FD` (Sponge)
+- **Alufolie**: Alias-Typo „Frishaltefolie" → „Frischhaltefolie" (Frischhaltefolie
+  fiel deshalb durch den Katalog und landete in Sonstiges)
+- **Käse**: Alias „Cambert" ergänzt (getippter Tippfehler von „Camembert", z. B.
+  „Cambert Aldi" matcht jetzt fuzzy über den Alias)
+- **Shampoo**: „Waschmittel" aus den Aliases entfernt — eigenständiger Eintrag
+  mit eigenen Aliases (Waschpulver, Waschflüssigkeit, Vollwaschmittel)
+- **Zahnpasta**: „Zahnbürste" aus den Aliases entfernt — eigenständiger Eintrag
 
 ---
 
