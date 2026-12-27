@@ -73,6 +73,12 @@ class FakeBackend(backend.EinkaufslisteBackend):
         # HA wegen eines unveraenderten Werts verworfen haette.
         self._input_value = None
         self.dropped = []
+        # Mit defer_clear=True kommt das Leeren des Kanals erst spaeter an
+        # (apply_clear). So laesst sich der echte Ablauf nachstellen: Der
+        # Handler laeuft, und bevor sein Leeren den Kanal erreicht, schreibt
+        # die Karte den naechsten Befehl.
+        self.defer_clear = False
+        self._deferred_clear = False
 
     @staticmethod
     def _temp_dir():
@@ -93,6 +99,9 @@ class FakeBackend(backend.EinkaufslisteBackend):
         self.services.append({"domain": domain, "service": name, "data": kwargs})
         # set_value auf dem Command-Kanal setzt den Entity-Wert.
         if domain == "input_text" and name == "set_value":
+            if self.defer_clear and not kwargs.get("value"):
+                self._deferred_clear = True
+                return
             self._input_value = kwargs.get("value")
         return None
 
@@ -136,6 +145,13 @@ class FakeBackend(backend.EinkaufslisteBackend):
 
     def command_json(self, obj):
         self.command(json.dumps(obj, ensure_ascii=False))
+
+    def apply_clear(self):
+        """Das verzoegerte Leeren erreicht jetzt den Kanal."""
+        self.defer_clear = False
+        if self._deferred_clear:
+            self._deferred_clear = False
+            self._input_value = ""
 
     def item(self, uid):
         for it in self._items:
@@ -259,20 +275,29 @@ def make_items():
     ]
 
 
-def attach_hass(page, items=None, state="3"):
+def attach_hass(page, items=None, state="3", title="Test", command_helper=True):
     """Setzt hass auf der Card und zeichnet die callService-Aufrufe auf.
 
+    title=None laesst die Option weg (keine Ueberschrift), command_helper=False
+    laesst den Command-Helfer fehlen.
     Rueckgabe: die Liste window.__sent im Browser.
     """
     page.evaluate(
-        """([items, state]) => {
+        """([items, state, title, commandHelper]) => {
             window.__sent = [];
             const card = document.getElementById('card');
-            card.setConfig({ entity: 'sensor.einkaufsliste_backend',
-                             title: 'Test', list: 'standard' });
+            const config = { entity: 'sensor.einkaufsliste_backend',
+                             list: 'standard' };
+            if (title !== null) config.title = title;
+            card.setConfig(config);
+            const states = { 'sensor.einkaufsliste_backend': {
+                state: state, attributes: { items: items } } };
+            if (commandHelper) {
+                states['input_text.einkaufsliste_command'] = {
+                    state: '', attributes: {} };
+            }
             card.hass = {
-                states: { 'sensor.einkaufsliste_backend': {
-                    state: state, attributes: { items: items } } },
+                states: states,
                 callService: (domain, service, data) => {
                     window.__sent.push({ domain: domain, service: service,
                                          value: data && data.value });
@@ -284,7 +309,7 @@ def attach_hass(page, items=None, state="3"):
                 },
             };
         }""",
-        [items if items is not None else make_items(), state],
+        [items if items is not None else make_items(), state, title, command_helper],
     )
     page.wait_for_timeout(800)
 

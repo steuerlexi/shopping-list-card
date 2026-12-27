@@ -156,3 +156,38 @@ def test_live_input_is_cleared_after_a_command(target_uid):
     finally:
         _set_command("")
         time.sleep(1.5)
+
+
+def test_live_identical_toggles_sent_without_pause_all_arrive(target_uid):
+    """Zwei identische Toggle-Befehle ohne Wartezeit dazwischen (v2.6.0).
+
+    Vor v2.6.0 konnte der zweite Befehl still verloren gehen, wenn das
+    Leeren des Kanals nach dem ersten noch nicht angekommen war. Die Karte
+    sendet seit v2.6.0 an jeden Befehl einen Token ("n"); dieser Test schreibt
+    dieselbe Folge direkt in den Kanal.
+
+    Er trifft das Zeitfenster nur, wenn der Backend-Umlauf laenger dauert als
+    die zwei Aufrufe. Der Regressionsschutz fuer das Fenster selbst liegt in
+    test_backend_commands.py und test_card_interaction.py.
+    """
+    import json
+    import time
+
+    before = _item(target_uid)["status"]
+    try:
+        for token in ("t1", "t2"):
+            _set_command(json.dumps({"e": "toggle", "d": {"u": target_uid},
+                                     "n": token}))
+        time.sleep(3)
+        after = _item(target_uid)["status"]
+        # Zweimal umgeschaltet ist der Ausgangszustand.
+        assert after == before, \
+            f"nicht beide Befehle sind angekommen ({before} -> {after})"
+    finally:
+        # Aufraeumen: Kanal leeren und den Ausgangszustand wiederherstellen.
+        _set_command("")
+        time.sleep(1.5)
+        if _item(target_uid)["status"] != before:
+            _set_command(json.dumps({"e": "toggle", "d": {"u": target_uid},
+                                     "n": "restore"}))
+            time.sleep(2.5)

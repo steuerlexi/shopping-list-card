@@ -106,6 +106,27 @@ def test_long_article_name_is_truncated_not_dropped(page):
         "() => document.getElementById('card')._lastToast || ''") or True
 
 
+def test_identical_commands_sent_back_to_back_differ(page):
+    """REGRESSION (v2.6.0): Zwei schnelle Tipps auf dieselbe Kachel senden
+    denselben logischen Befehl. HA meldet einen Helfer aber nur bei
+    geaendertem Wert - der zweite identische String ging verloren, wenn das
+    Leeren des Kanals nach dem ersten Befehl noch nicht angekommen war.
+    Jeder Befehl traegt deshalb einen Token ("n")."""
+    attach_hass(page)
+    tile = page.locator('.sl-tile[data-uid="u1"]').first
+    tile.click()
+    tile.click()
+    page.wait_for_timeout(300)
+    values = [c["value"] for c in sent_commands(page, "toggle")]
+    assert len(values) == 2, f"erwartet 2 Toggles, erhalten {len(values)}"
+    assert values[0] != values[1], \
+        "beide Befehle sind derselbe String - HA wuerde den zweiten verwerfen"
+    for value in values:
+        payload = json.loads(value)
+        assert payload["d"]["u"] == "u1"
+        assert payload["n"], "der Befehl traegt keinen Token"
+
+
 # ------------------------------------------------------------ Long-Press
 
 def test_long_press_opens_the_edit_modal(page):
@@ -158,6 +179,90 @@ def test_modal_is_removed_with_the_card(page):
     page.evaluate("() => document.getElementById('card').remove()")
     page.wait_for_timeout(200)
     assert page.locator(".shopping-list-modal").count() == 0
+
+
+# ------------------------------------------------- Dialog: Menge (v2.6.0)
+
+def _open_edit_dialog(page, uid="u1"):
+    """Oeffnet den Bearbeiten-Dialog per Long-Press und gibt ihn zurueck."""
+    tile = page.locator(f'.sl-tile[data-uid="{uid}"]').first
+    box = tile.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(700)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    dialog = page.locator(".shopping-list-modal")
+    assert dialog.count() == 1, "der Bearbeiten-Dialog ist nicht geoeffnet"
+    return dialog
+
+
+def _click_dialog_buttons(page, labels):
+    """Klickt die genannten Buttons in einem Durchlauf (ohne Pause dazwischen)."""
+    page.evaluate(
+        """(labels) => {
+            const buttons = [...document.querySelectorAll('.shopping-list-modal button')];
+            for (const label of labels) {
+                buttons.find(b => b.textContent === label).click();
+            }
+        }""",
+        labels,
+    )
+
+
+def test_dialog_quantity_taps_add_up_and_are_sent_once(page):
+    """REGRESSION (v2.6.0): Die Mengen-Buttons rechneten mit der Menge aus dem
+    letzten Backend-Echo. Zwei schnelle Tipps (+5, +2) standen beide noch auf
+    dem alten Wert: der Dialog zeigte +7, das Backend endete aber bei +2.
+    Der Dialog zaehlt jetzt lokal und sendet den Endwert einmal."""
+    attach_hass(page)  # Milch (u1) hat Menge 1
+    dialog = _open_edit_dialog(page)
+    page.evaluate("() => { window.__sent = []; }")
+    _click_dialog_buttons(page, ["+5", "+2"])
+    assert dialog.locator(".sl-modal-qty").inner_text() == "8", \
+        "der Dialog zeigt nicht die Summe der Tipps"
+    page.wait_for_timeout(900)  # die Sendepause betraegt 500 ms
+    updates = sent_commands(page, "update")
+    assert len(updates) == 1, f"erwartet einen Update-Befehl, erhalten {len(updates)}"
+    assert json.loads(updates[0]["value"])["d"] == {"u": "u1", "q": 8}
+
+
+def test_dialog_sends_the_quantity_when_it_closes_early(page):
+    """Ein Tippen kurz vor dem Schliessen darf nicht verloren gehen: der
+    Dialog sendet beim Schliessen, ohne die Sendepause abzuwarten."""
+    attach_hass(page)
+    _open_edit_dialog(page)
+    page.evaluate("() => { window.__sent = []; }")
+    _click_dialog_buttons(page, ["+2", "Schließen"])
+    page.wait_for_timeout(150)  # kuerzer als die Sendepause von 500 ms
+    updates = sent_commands(page, "update")
+    assert len(updates) == 1, "die Menge wurde beim Schliessen nicht gesendet"
+    assert json.loads(updates[0]["value"])["d"]["q"] == 3
+
+
+def test_dialog_keeps_the_requested_quantity_until_the_backend_confirms_it(page):
+    """Ein aelteres Backend-Echo darf den angefragten Wert nicht ueberschreiben.
+    Erst wenn das Backend den gesendeten Wert meldet, uebernimmt der Dialog
+    wieder seine Angaben."""
+    attach_hass(page)
+    _open_edit_dialog(page)
+    _click_dialog_buttons(page, ["+5"])
+    page.wait_for_timeout(900)  # gesendet
+    result = page.evaluate(
+        """() => {
+            const card = document.getElementById('card');
+            const item = card._items.find(i => i.uid === 'u1');
+            const shown = () => document.querySelector('.shopping-list-modal .sl-modal-qty').textContent;
+            const out = {};
+            item.quantity = 1; card._pruneStaleModal();   // Echo vor unserem Befehl
+            out.staleEcho = shown();
+            item.quantity = 6; card._pruneStaleModal();   // bestaetigt unseren Wert
+            out.confirmed = shown();
+            item.quantity = 9; card._pruneStaleModal();   // ein anderes Geraet aendert die Menge
+            out.otherDevice = shown();
+            return out;
+        }""")
+    assert result == {"staleEcho": "6", "confirmed": "6", "otherDevice": "9"}, result
 
 
 # ------------------------------------------------------------- Tastatur

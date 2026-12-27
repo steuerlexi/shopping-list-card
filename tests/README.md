@@ -58,6 +58,12 @@ Shadow-DOM-Grenzen. Ein DOM-Emulator bildet das nicht ab.
 | `test_svg_parser_strips_event_handlers` | Gespeichertes XSS über das Backend-Feld `icon`. |
 | `test_stylesheet_is_scoped_to_the_host` | Die Klassen der Karte formten andere Custom Cards um. |
 | `test_payload_fits_the_input_text_limit` | HA verwirft Werte über 255 Zeichen **stillschweigend** — der Artikel ginge verloren. |
+| `test_commands_with_different_tokens_arrive_before_the_clear_does` | v2.6.0: Das Leeren des Kanals kommt erst nach dem Handler. Ein identischer Befehl, der vorher geschrieben wird, ändert den Wert nicht und geht **still** verloren. Der Token (`n`) macht jeden Befehl zu einer Änderung. |
+| `test_identical_commands_sent_back_to_back_differ` | v2.6.0: Die Karte schickte für zwei schnelle Tipps auf dieselbe Kachel zweimal denselben String. |
+| `test_dialog_quantity_taps_add_up_and_are_sent_once` | v2.6.0: Die Mengen-Buttons rechneten mit einer vom Backend noch nicht bestätigten Menge. Der Dialog zeigte +7, das Backend endete bei +2. |
+| `test_dialog_sends_the_quantity_when_it_closes_early` | v2.6.0: Ein Tippen kurz vor dem Schließen ging verloren. |
+| `test_missing_command_helper_is_reported_in_the_card` | v2.6.0: Ein fehlender Helfer `input_text.einkaufsliste_command` war nur beim ersten Tippen als Fehler-Toast sichtbar. |
+| `test_title_is_rendered_as_a_header_when_set` | v2.6.0: `title` war dokumentiert und im Editor ein Pflichtfeld, wurde aber nie angezeigt. |
 
 ## Live-Test
 

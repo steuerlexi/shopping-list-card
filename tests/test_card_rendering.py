@@ -336,3 +336,83 @@ def test_card_size_reflects_the_content(page):
     attach_hass(page)
     size = page.evaluate("() => document.getElementById('card').getCardSize()")
     assert size >= 1
+
+
+# ------------------------------------------ v2.6.0: Titel, Helfer, Editor
+
+def test_title_is_rendered_as_a_header_when_set(page):
+    """v2.6.0: `title` war dokumentiert und im Editor ein Pflichtfeld, wurde
+    aber nie angezeigt."""
+    attach_hass(page)  # setzt title: 'Test'
+    assert page.locator("shopping-list-card .sl-title").inner_text() == "Test"
+
+
+def test_no_title_renders_no_header(page):
+    attach_hass(page, title=None)
+    assert page.locator("shopping-list-card .sl-title").count() == 0
+
+
+def test_missing_command_helper_is_reported_in_the_card(page):
+    """REGRESSION (v2.6.0): Ohne den Helfer input_text.einkaufsliste_command
+    kann die Karte nichts senden. Das war bisher nur beim ersten Tippen als
+    kurzer Fehler-Toast sichtbar."""
+    attach_hass(page, command_helper=False)
+    notice = page.locator("shopping-list-card .sl-notice")
+    assert notice.count() == 1
+    assert "input_text.einkaufsliste_command" in notice.inner_text()
+
+
+def test_no_notice_when_the_command_helper_exists(page):
+    attach_hass(page)  # der Helfer gehoert zum Standard-Aufbau der Testumgebung
+    assert page.locator("shopping-list-card .sl-notice").count() == 0
+
+
+def test_editor_form_offers_the_documented_options(page):
+    """v2.6.0: Der Editor bot nur title und entity; alles andere war nur als
+    YAML einstellbar. Jedes dokumentierte einfach Option braucht ein Feld mit
+    deutschem Label."""
+    form = page.evaluate(
+        """() => {
+            const form = customElements.get('shopping-list-card').getConfigForm();
+            return form.schema.map(field => ({
+                name: field.name,
+                required: field.required === true,
+                label: form.computeLabel(field),
+            }));
+        }""")
+    by_name = {field["name"]: field for field in form}
+    # `color` bleibt absichtlich ohne Feld: Home Assistant 2026.9 zeigt sein
+    # Farbfeld fuer jeden gueltigen Wert schwarz.
+    for name in ("title", "entity", "list", "mirror",
+                 "show_category_labels", "category_banner_mode",
+                 "category_order", "probe_animated"):
+        assert name in by_name, f"der Editor hat kein Feld für {name}"
+        assert by_name[name]["label"], f"das Feld {name} hat kein Label"
+    assert [field["name"] for field in form if field["required"]] == ["entity"], \
+        "nur entity ist Pflicht - ein Pflicht-titel erzwingt eine Ueberschrift"
+    # Ein Schalter zeigt den gespeicherten Wert. Die Optionen, die die Karte
+    # standardmaessig einschaltet, stehen deshalb in der Startkonfiguration,
+    # sonst begannen sie im Editor in der Stellung "aus".
+    stub = page.evaluate(
+        "() => customElements.get('shopping-list-card').getStubConfig()")
+    for name in ("mirror", "show_category_labels", "probe_animated"):
+        assert stub.get(name) is True, f"{name} fehlt in der Startkonfiguration"
+
+
+def test_category_order_of_the_wrong_type_does_not_break_the_card(page):
+    """Ein einzelner String statt einer Liste (so speichert ihn ein aelterer
+    Editor) darf die Karte nicht zum Absturz bringen."""
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    attach_hass(page)
+    page.evaluate(
+        """() => {
+            const card = document.getElementById('card');
+            card.setConfig({ entity: 'sensor.einkaufsliste_backend',
+                             category_order: 'milch_eier' });
+            card._lastFingerprint = -1;  // vollstaendigen Neuaufbau erzwingen
+            card._render();
+        }""")
+    page.wait_for_timeout(300)
+    assert errors == [], f"die Karte bricht ab: {errors}"
+    assert page.locator('.sl-tile[data-uid="u1"]').count() == 1

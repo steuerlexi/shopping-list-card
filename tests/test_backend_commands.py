@@ -115,6 +115,51 @@ def test_repeated_identical_commands_are_never_dropped(bk):
     assert bk.item(uid)["status"] == "needs_action"
 
 
+def test_commands_with_different_tokens_arrive_before_the_clear_does(bk):
+    """REGRESSION (v2.6.0): Das Leeren des Kanals kommt erst an, NACHDEM der
+    Handler gelaufen ist. Ein Befehl, der vorher geschrieben wird und dem
+    vorherigen gleicht, aendert den Entity-Wert nicht - HA stellt ihn nie zu.
+
+    Die Card haengt deshalb an jeden Befehl einen Token ("n"). Zwei sonst
+    gleiche Befehle muessen auch dann ankommen, wenn das Leeren noch aussteht.
+    """
+    bk.command_json({"e": "add", "d": {"s": "Milch"}})
+    uid = bk._items[0]["uid"]
+
+    bk.defer_clear = True
+    bk.command_json({"e": "toggle", "d": {"u": uid}, "n": "m6k2f3a11"})
+    bk.command_json({"e": "toggle", "d": {"u": uid}, "n": "m6k2f3a12"})
+    # Der Kanal steht noch auf dem ersten Befehl (das Leeren ist ausstehend).
+    assert bk._input_value == '{"e": "toggle", "d": {"u": "%s"}, "n": "m6k2f3a12"}' % uid
+    assert bk.dropped == [], f"verworfene Befehle: {bk.dropped}"
+    assert bk.item(uid)["status"] == "needs_action"  # zweimal umgeschaltet
+
+    # Kontrolle: ohne den Unterschied verwirft HA den zweiten Befehl.
+    bk.command_json({"e": "toggle", "d": {"u": uid}, "n": "m6k2f3a12"})
+    assert len(bk.dropped) == 1
+    assert bk.item(uid)["status"] == "needs_action"
+
+    # Erst das Leeren macht einen identischen Befehl wieder zustellbar.
+    bk.apply_clear()
+    bk.command_json({"e": "toggle", "d": {"u": uid}, "n": "m6k2f3a12"})
+    assert bk.item(uid)["status"] == "completed"
+
+
+def test_the_token_is_ignored_when_the_command_is_parsed(bk):
+    """Der Token ist nur fuer den Transport da. Das Backend liest ihn nicht:
+    Ereignis und Daten bleiben unveraendert, und er landet nicht im Artikel."""
+    event_type, payload = backend.EinkaufslisteBackend._parse_command(
+        {"e": "add", "d": {"s": "Milch", "q": 2}, "n": "m6k2f3a11"})
+    assert event_type == "einkaufsliste_add"
+    assert payload == {"summary": "Milch", "quantity": 2}
+
+    bk.command_json({"e": "add", "d": {"s": "Milch", "q": 2}, "n": "m6k2f3a11"})
+    item = bk._items[0]
+    assert item["summary"] == "Milch"
+    assert item["quantity"] == 2
+    assert "n" not in item
+
+
 def test_call_service_uses_a_single_service_string(bk):
     """AppDaemon erwartet EINEN "<domain>/<service>"-String.
 
