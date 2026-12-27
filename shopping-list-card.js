@@ -1,11 +1,12 @@
-// Shopping List Card v2.5.9 — AppDaemon backend edition (local SVG icons).
+// Shopping List Card v2.6.0 — AppDaemon backend edition (local SVG icons).
 //
 // Source of truth is not a native HA `todo.*` entity but the AppDaemon
 // middleware backend that publishes `sensor.einkaufsliste_backend`. The card
-// fires `einkaufsliste_*` HA events via the WebSocket `fire_event` command and
-// reads the full list from the sensor's `items` attribute. Auto-categorization,
-// auto-dedup and uid-stable removal all happen server-side; the card only
-// renders and emits intents.
+// sends `einkaufsliste_*` commands as compact JSON through the helper
+// `input_text.einkaufsliste_command` (COMMAND_ENTITY) and reads the full list
+// from the sensor's `items` attribute. Auto-categorization, auto-dedup and
+// uid-stable removal all happen server-side; the card only renders and emits
+// intents.
 //
 // v2.5.6: security and correctness fixes from a full code review.
 //   - SVG icons are parsed with DOMParser and stripped of script/handlers
@@ -36,6 +37,20 @@
 //   - The "no animated SVG" 404 marker was persisted forever; a later
 //     uploaded categories/animated/*.svg was never discovered. The marker
 //     now expires (24h TTL, storage key slc_no_animated_v2).
+// v2.6.0: command channel and configuration.
+//   - Every command carries a unique token. Home Assistant reports a helper
+//     value only when it changes, so a command identical to the one still
+//     sitting in the channel (a second tap before the backend's clear arrived)
+//     was dropped without any feedback.
+//   - The quantity buttons of the edit dialog count locally and send the final
+//     value once, after a short pause. Rapid taps used to compute from a
+//     quantity the backend had not confirmed yet and could end at the wrong
+//     value.
+//   - `title` is rendered as a card header when it is set. The option was
+//     documented and required in the editor, but never shown.
+//   - The visual editor offers the documented options instead of two.
+//   - A missing `input_text.einkaufsliste_command` helper is reported inside
+//     the card, instead of as an error toast on the first tap.
 //
 // Config:
 //   type:     custom:shopping-list-card
@@ -58,6 +73,11 @@
 // autocomplete/icon/category tables live at module scope.
 //
 // Version history lives in git and in the GitHub releases, not here.
+
+// The helper that carries commands to the backend. Its id is fixed on both
+// sides (the AppDaemon app listens to the same entity), so the helper is a
+// required part of the setup — see README, Installation step 2.
+const COMMAND_ENTITY = "input_text.einkaufsliste_command";
 
 // Inline MDI path data (from @mdi/svg 7.4.47) so the card doesn't spin up a
 // <ha-icon> custom element (icon-set lookup + lit template) for each static
@@ -256,6 +276,10 @@ class ShoppingListCard extends HTMLElement {
     // The edit modal lives in document.body and is tracked here so
     // disconnectedCallback can remove it.
     this._modalOverlay = null;
+    // Pause after the last quantity tap before the edit dialog sends the final
+    // value (see _showEditModal). Long enough to collect a burst of taps into
+    // one command, short enough to feel immediate.
+    this._qtySendDelayMs = 500;
     this._autocompleteItems = null;
     this._iconMap = null;
     this._catMap = null;
@@ -388,8 +412,9 @@ class ShoppingListCard extends HTMLElement {
     }
     this._legacyWarning = legacy;
 
+    // The icon_map default keeps icon lookups simple. `title` gets no
+    // default: the header is shown only when the user set one.
     this.config = {
-      title: "Einkaufen",
       icon_map: {},
       ...config
     };
@@ -1337,6 +1362,19 @@ class ShoppingListCard extends HTMLElement {
     if (navigator.vibrate) navigator.vibrate(ms);
   }
 
+  // Unique token for one command. Home Assistant reports a changed helper
+  // value only when the value actually differs from the current one. Two
+  // identical commands sent within one backend round trip (a second tap on
+  // the same tile before the backend's clear arrived) therefore produced the
+  // same value, and Home Assistant delivered only the first. The token makes
+  // every write a real change; the backend ignores it.
+  // The timestamp keeps devices apart, the counter keeps the commands of one
+  // card apart within the same millisecond.
+  _nextCommandToken() {
+    this._cmdSeq = (this._cmdSeq || 0) + 1;
+    return Date.now().toString(36) + this._cmdSeq.toString(36);
+  }
+
   // Send a command to the AppDaemon backend. Non-admin users cannot use the
   // WebSocket `fire_event` command (it returns "Unauthorized"), so we write a
   // JSON payload into input_text.einkaufsliste_command via the regular
@@ -1375,7 +1413,7 @@ class ShoppingListCard extends HTMLElement {
 
     if (typeof this._hass.callService === "function") {
       call(() => this._hass.callService("input_text", "set_value", {
-        entity_id: "input_text.einkaufsliste_command",
+        entity_id: COMMAND_ENTITY,
         value: payload
       }));
       return;
@@ -1402,7 +1440,8 @@ class ShoppingListCard extends HTMLElement {
   // Compact command payload that fits into the 255-character input_text limit.
   // Field names are shortened and default values are omitted; the backend
   // expands them again. The event type itself is shortened to its suffix
-  // ("einkaufsliste_" + suffix).
+  // ("einkaufsliste_" + suffix). `n` carries the uniqueness token (see
+  // _nextCommandToken); the backend reads only `e` and `d`.
   _compactPayload(eventType, data) {
     const FIELD_MAP = {
       summary: "s",
@@ -1423,7 +1462,8 @@ class ShoppingListCard extends HTMLElement {
       short[name] = value;
     }
     const suffix = String(eventType || "").replace(/^einkaufsliste_/, "");
-    let payload = JSON.stringify({ e: suffix, d: short });
+    const token = this._nextCommandToken();
+    let payload = JSON.stringify({ e: suffix, d: short, n: token });
     if (payload.length <= 255) return payload;
     // Still too long: the article name itself is over the limit. Trim it to
     // whatever fits and tell the user, instead of letting HA silently drop
@@ -1437,7 +1477,7 @@ class ShoppingListCard extends HTMLElement {
         console.warn("Shopping List Card: article name too long, truncating to", room, "chars");
         this._showToast("Artikelname zu lang — gekürzt auf " + room + " Zeichen");
         short.s = summary.slice(0, room);
-        payload = JSON.stringify({ e: suffix, d: short });
+        payload = JSON.stringify({ e: suffix, d: short, n: token });
       }
     }
     if (payload.length > limit) {
@@ -1472,11 +1512,12 @@ class ShoppingListCard extends HTMLElement {
     this._haptic(80);
   }
 
-  _updateQuantity(item, delta) {
-    if (!this._hass || !item) return;
-    const q = Math.max(0, (item.quantity ?? 1) + delta);
-    this._fireEvent("einkaufsliste_update", { uid: item.uid, quantity: q });
-    this._haptic(40);
+  // Set an absolute quantity. The edit dialog counts locally and calls this
+  // once with the final value (see _showEditModal), so a value is never
+  // computed from a quantity the backend has not confirmed yet.
+  _setQuantity(uid, quantity) {
+    if (!this._hass) return;
+    this._fireEvent("einkaufsliste_update", { uid, quantity });
   }
 
   _subscribeChanges() {
@@ -1521,6 +1562,8 @@ class ShoppingListCard extends HTMLElement {
     // behind it covers the whole viewport with an opaque overlay and blocks
     // the entire dashboard.
     if (this._modalOverlay) {
+      // An unsent quantity change from the open dialog must not vanish with it.
+      this._flushModalQuantity();
       this._modalOverlay.remove();
       this._modalOverlay = null;
     }
@@ -1620,7 +1663,33 @@ class ShoppingListCard extends HTMLElement {
     const cur = this._items.find(i => i.uid === uid);
     if (!cur) { modal.remove(); this._modalOverlay = null; return; }
     const qtyEl = modal.querySelector(".sl-modal-qty");
-    if (qtyEl) qtyEl.textContent = String(cur.quantity ?? 1);
+    const qty = modal._slQty;
+    if (!qtyEl || !qty) {
+      if (qtyEl) qtyEl.textContent = String(cur.quantity ?? 1);
+      return;
+    }
+    qty.backend = cur.quantity ?? 1;
+    // While taps are unsent, or a sent value is still waiting for the
+    // backend to report it, the dialog shows what the user asked for. An
+    // older echo must not overwrite it with a stale number.
+    if (qty.pending !== null || (qty.sent !== null && qty.sent !== qty.backend)) return;
+    qty.sent = null;
+    qtyEl.textContent = String(qty.backend);
+  }
+
+  // Send the quantity the open edit dialog counted locally, if there is an
+  // unsent one. Runs when the send delay ends, when the dialog closes and
+  // when the card is removed.
+  _flushModalQuantity() {
+    const modal = this._modalOverlay;
+    const qty = modal && modal._slQty;
+    if (!qty || qty.pending === null) return;
+    if (qty.timer) { clearTimeout(qty.timer); qty.timer = null; }
+    qty.sent = qty.pending;
+    qty.pending = null;
+    const uid = modal.dataset.itemUid;
+    // The item may have been removed on another device in the meantime.
+    if (this._items.some(i => i.uid === uid)) this._setQuantity(uid, qty.sent);
   }
 
   // Static MDI chrome icon as inline SVG (falls back to <ha-icon> for
@@ -1652,6 +1721,15 @@ class ShoppingListCard extends HTMLElement {
     t.textContent = "Noch nichts auf der Liste – unten tippen oder oben eingeben.";
     emptyRow.appendChild(t);
     return emptyRow;
+  }
+
+  // A setup problem shown at the top of the card (legacy configuration,
+  // missing command helper). Colours come from the stylesheet (.sl-notice).
+  _buildNotice(text) {
+    const notice = document.createElement("div");
+    notice.className = "sl-notice";
+    notice.textContent = text;
+    return notice;
   }
 
   _renderSearchBar() {
@@ -2279,14 +2357,27 @@ class ShoppingListCard extends HTMLElement {
       .sl-more-btn{display:flex;align-items:center;justify-content:center;padding:8px 10px;border-radius:12px;background:var(--sl-bg-input);border:1px dashed var(--sl-border);cursor:pointer;transition:all 0.15s;}
       .sl-more-btn:hover{background:var(--sl-hover);border-color:var(--sl-accent);}
       .sl-mirror-wrap{content-visibility:auto;contain-intrinsic-size:auto 600px;}
+      .sl-title{margin:0;padding:8px 4px 12px;font-size:var(--card-title-font-size, 20px);font-weight:var(--card-title-font-weight, 500);line-height:1.3;color:var(--sl-text);}
+      .sl-notice{padding:10px 12px;margin-bottom:12px;border-radius:10px;background:var(--error-color, #ef5350)22;border:1px solid var(--error-color, #ef5350);color:var(--error-color, #ef5350);font-size:13px;line-height:1.4;}
     `);
     card.appendChild(style);
 
-    if (this._legacyWarning) {
-      const warn = document.createElement("div");
-      warn.style.cssText = "padding:10px 12px;margin-bottom:12px;border-radius:10px;background:var(--error-color, #ef5350)22;border:1px solid var(--error-color, #ef5350);color:var(--error-color, #ef5350);font-size:13px;line-height:1.4;";
-      warn.textContent = this._legacyWarning;
-      card.appendChild(warn);
+    if (this._legacyWarning) card.appendChild(this._buildNotice(this._legacyWarning));
+    // Without the command helper nothing can be sent. The card used to notice
+    // only when the first tap failed, as a short error toast.
+    if (!this._hass?.states?.[COMMAND_ENTITY]) {
+      card.appendChild(this._buildNotice(
+        "Der Helfer „" + COMMAND_ENTITY + "“ fehlt. Ohne ihn kann die Karte keine Befehle senden. " +
+        "Siehe README: Installation, Teil Backend, Schritt 3."
+      ));
+    }
+
+    const title = this.config?.title;
+    if (typeof title === "string" && title.trim()) {
+      const header = document.createElement("h2");
+      header.className = "sl-title";
+      header.textContent = title.trim();
+      card.appendChild(header);
     }
 
     const sensorState = this._hass?.states?.[this._entity];
@@ -2312,7 +2403,9 @@ class ShoppingListCard extends HTMLElement {
       groups[cat].push(item);
     }
 
-    const defaultOrder = (this.config?.category_order || [
+    // A wrong type (a single string instead of a list) must not break the card.
+    const configuredOrder = Array.isArray(this.config?.category_order) ? this.config.category_order : null;
+    const defaultOrder = (configuredOrder || [
       "obst_gemuese","brot_backwaren","trockenwaren","milch_eier","fleisch_fisch",
       "getraenke","tiefkuehlprodukte","haushalt_hygiene"
     ]).filter(k => k !== "sonstiges");
@@ -2859,6 +2952,7 @@ class ShoppingListCard extends HTMLElement {
     const existing = this._modalOverlay;
     if (existing) existing.remove();
     const close = () => {
+      this._flushModalQuantity();
       overlay.remove();
       document.removeEventListener("keydown", onKeyDown, true);
       this._modalOverlay = null;
@@ -2894,16 +2988,26 @@ class ShoppingListCard extends HTMLElement {
     qtyValue.textContent = String(item.quantity ?? 1);
     qtyRow.appendChild(qtyValue);
 
+    // The dialog counts locally. Every tap changes the shown value at once and
+    // restarts the send delay; the backend receives the final value once.
+    // `sent` stays set until the backend reports that value, so further taps
+    // build on the value that was asked for, not on a stale one (see
+    // _pruneStaleModal).
+    const qty = { backend: item.quantity ?? 1, pending: null, sent: null, timer: null };
+    const changeQty = (delta) => {
+      const base = qty.pending !== null ? qty.pending : (qty.sent !== null ? qty.sent : qty.backend);
+      qty.pending = Math.max(0, base + delta);
+      qtyValue.textContent = String(qty.pending);
+      this._haptic(40);
+      if (qty.timer) clearTimeout(qty.timer);
+      qty.timer = setTimeout(() => this._flushModalQuantity(), this._qtySendDelayMs);
+    };
+
     const minusBtn = document.createElement("button");
     minusBtn.type = "button";
     minusBtn.textContent = "−1";
     minusBtn.style.cssText = "padding:6px 12px;border-radius:16px;border:2px solid var(--error-color, #ef5350);background:transparent;color:var(--error-color, #ef5350);font-size:13px;font-weight:600;cursor:pointer;";
-    minusBtn.addEventListener("click", () => {
-      const cur = this._items.find(i => i.uid === item.uid);
-      if (!cur) { close(); return; }
-      this._updateQuantity(cur, -1);
-      qtyValue.textContent = String(Math.max(0, (cur.quantity ?? 1) - 1));
-    });
+    minusBtn.addEventListener("click", () => changeQty(-1));
     qtyRow.appendChild(minusBtn);
     box.appendChild(qtyRow);
 
@@ -2916,12 +3020,7 @@ class ShoppingListCard extends HTMLElement {
       btn.style.cssText = "padding:6px 12px;border-radius:16px;border:2px solid var(--input-border-color, #c8e6c9);background:var(--primary-background-color, #e8f5e9);color:var(--primary-color, #2e7d32);font-size:13px;font-weight:600;cursor:pointer;transition:all 0.1s;";
       btn.addEventListener("mouseenter", () => { btn.style.background = "var(--input-border-color, #c8e6c9)"; });
       btn.addEventListener("mouseleave", () => { btn.style.background = "var(--primary-background-color, #e8f5e9)"; });
-      btn.addEventListener("click", () => {
-        const cur = this._items.find(i => i.uid === item.uid);
-        if (!cur) { close(); return; }
-        this._updateQuantity(cur, n);
-        qtyValue.textContent = String((cur.quantity ?? 1) + n);
-      });
+      btn.addEventListener("click", () => changeQty(n));
       quickWrap.appendChild(btn);
     }
     box.appendChild(quickWrap);
@@ -2943,6 +3042,8 @@ class ShoppingListCard extends HTMLElement {
     delBtn.addEventListener("click", () => {
       const cur = this._items.find(i => i.uid === item.uid);
       if (cur) this._removeItem(cur);
+      // An unsent quantity change must not follow the removal.
+      qty.pending = null;
       close();
     });
     btns.appendChild(delBtn);
@@ -2969,22 +3070,92 @@ class ShoppingListCard extends HTMLElement {
     // Left in the DOM it would cover the whole viewport with an opaque
     // overlay and block the entire dashboard.
     this._modalOverlay = overlay;
+    // The local quantity state, read by _pruneStaleModal and
+    // _flushModalQuantity.
+    overlay._slQty = qty;
     // Move focus into the dialog so the Tab trap and Escape work as intended.
     const firstBtn = box.querySelector("button");
     if (firstBtn) firstBtn.focus();
   }
 
   static getConfigForm() {
+    // Labels and help texts for the built-in editor. They are looked up per
+    // field name, so the form stays declarative.
+    // `color` is deliberately not a field: Home Assistant 2026.9 renders its
+    // colour field black for every valid value (checked against the real
+    // frontend), which would mislead users about the colour the card uses.
+    const labels = {
+      title: "Titel",
+      entity: "Entity",
+      list: "Liste",
+      mirror: '"Verfügbar"-Bereich anzeigen',
+      show_category_labels: "Kategorienamen anzeigen",
+      category_banner_mode: "Kategorien als Banner anzeigen",
+      category_order: "Reihenfolge der Kategorien",
+      probe_animated: "Animierte Kategorie-Icons abfragen",
+      icon_base_url: "Basispfad der Icons",
+      category_banner_base_url: "Basispfad der Kategorie-Banner",
+    };
+    const helpers = {
+      title: "Wird als Überschrift über der Liste angezeigt. Leer lassen für keine Überschrift.",
+      entity: "sensor.einkaufsliste_backend",
+      list: "Schlüssel der Liste, die diese Karte anzeigt. Weitere Listen müssen im Backend in apps.yaml eingetragen sein.",
+      mirror: "Zeigt alle bekannten Artikel, die nicht auf der Liste stehen, unter der Liste. Standard: an.",
+      show_category_labels: "Zeigt den Namen über jeder Kategorie. Standard: an.",
+      category_banner_mode: "Zeigt jede Kategorie als Bildstreifen statt als Textzeile. Standard: aus.",
+      category_order: "Ohne Auswahl gilt die Reihenfolge des Supermarkts.",
+      probe_animated: "Lädt animierte Kategorie-Icons, wenn sie unter categories/animated/ liegen. Standard: an.",
+      icon_base_url: "Standard: /local/shopping-list-card",
+      category_banner_base_url: "Standard: /local/shopping-list-card/categories",
+    };
     return {
       schema: [
-        { name: "title", required: true, selector: { text: {} } },
-        { name: "entity", required: true, selector: { entity: { domain: "sensor" } } }
-      ]
+        { name: "title", selector: { text: {} } },
+        { name: "entity", required: true, selector: { entity: { domain: "sensor" } } },
+        { name: "list", selector: { text: {} } },
+        { name: "mirror", selector: { boolean: {} } },
+        { name: "show_category_labels", selector: { boolean: {} } },
+        { name: "category_banner_mode", selector: { boolean: {} } },
+        {
+          name: "category_order",
+          selector: {
+            select: {
+              multiple: true,
+              mode: "list",
+              options: [
+                { value: "obst_gemuese", label: "Obst & Gemüse" },
+                { value: "brot_backwaren", label: "Brot & Backwaren" },
+                { value: "trockenwaren", label: "Trockenwaren" },
+                { value: "milch_eier", label: "Milchprodukte & Eier" },
+                { value: "fleisch_fisch", label: "Fleisch & Fisch" },
+                { value: "getraenke", label: "Getränke" },
+                { value: "tiefkuehlprodukte", label: "Tiefkühlprodukte" },
+                { value: "haushalt_hygiene", label: "Haushalt & Hygiene" },
+              ],
+            },
+          },
+        },
+        { name: "probe_animated", selector: { boolean: {} } },
+        { name: "icon_base_url", selector: { text: {} } },
+        { name: "category_banner_base_url", selector: { text: {} } },
+      ],
+      computeLabel: (schema) => labels[schema.name],
+      computeHelper: (schema) => helpers[schema.name],
     };
   }
 
   static getStubConfig() {
-    return { title: "Einkaufen", entity: "sensor.einkaufsliste_backend" };
+    // Home Assistant uses this as the start config of a new card. The options
+    // that are on by default are listed explicitly: a switch in the editor
+    // shows the stored value, so without them it would start in the "off"
+    // position for an option the card turns on.
+    return {
+      title: "Einkaufen",
+      entity: "sensor.einkaufsliste_backend",
+      mirror: true,
+      show_category_labels: true,
+      probe_animated: true,
+    };
   }
 
   // The card grows with the list (1 item vs. a full backlog of ~150 tiles).
