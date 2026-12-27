@@ -19,7 +19,7 @@ server-side AppDaemon backend as the single source of truth.
 ## How it works
 
 ```
-┌───────────────┐   events (WS fire_event)   ┌──────────────────────────┐
+┌───────────────┐    commands (input_text)    ┌──────────────────────────┐
 │  Lovelace     │ ─────────────────────────▶ │  AppDaemon app           │
 │  Card (this)  │                            │  einkaufsliste_backend   │
 │               │ ◀──── state + attributes ─ │  • persistence (JSON)    │
@@ -29,7 +29,8 @@ server-side AppDaemon backend as the single source of truth.
 ```
 
 - The **card** is a pure-JS web component (`shopping-list-card.js`). It reads the
-  list from one sensor and fires HA bus events on every user action.
+  list from one sensor and sends every user action as a command through the
+  helper `input_text.einkaufsliste_command`.
 - The **backend** (`apps/einkaufsliste_backend.py`) listens to those events,
   mutates the persistent list, auto-categorizes and de-duplicates, and publishes
   the full list back onto `sensor.einkaufsliste_backend`.
@@ -80,7 +81,14 @@ folder of this repo.
    `/config` Samba share):
    - `apps/einkaufsliste_backend.py`
    - `apps/artikel_katalog.json`
-3. Append the block from `apps/apps.yaml` to your AppDaemon `apps.yaml` (same dir):
+3. Create the **command helper**. The card sends its commands through an
+   `input_text` helper and the backend listens to it:
+   Settings → Devices & services → Helpers → **+ Create helper** → **Text**,
+   name it `Einkaufsliste Command` and keep the default maximum length of
+   255 characters. Its entity id must be `input_text.einkaufsliste_command`
+   (check under Settings → Devices & services → Entities). Without the helper
+   the card shows a notice and cannot send anything.
+4. Append the block from `apps/apps.yaml` to your AppDaemon `apps.yaml` (same dir):
    ```yaml
    einkaufsliste_backend:
      module: einkaufsliste_backend
@@ -91,8 +99,8 @@ folder of this repo.
      # "standard" is always allowed.
      # lists: [edeka, baumarkt]
    ```
-4. Restart the AppDaemon add-on (Settings → Apps → AppDaemon → ⋯ → Restart).
-5. Confirm in `appdaemon.log`: `Einkaufsliste backend started (N items,
+5. Restart the AppDaemon add-on (Settings → Apps → AppDaemon → ⋯ → Restart).
+6. Confirm in `appdaemon.log`: `Einkaufsliste backend started (N items,
    catalog …)`. The sensor `sensor.einkaufsliste_backend` now exists.
 
 **Exclude the sensor from the recorder.** The backend publishes the whole
@@ -155,9 +163,9 @@ title: "Einkaufen"
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
 | `entity` | string | **required** | Must be `sensor.einkaufsliste_backend` (the AppDaemon sensor). A `todo.*` entity shows a legacy warning. |
-| `title` | string | `"Einkaufen"` | Card title |
+| `title` | string | none | Card header. Leave it out or empty for no header. |
 | `list` | string | `"standard"` | List key. Only lists listed in the backend's apps.yaml `lists:` option are accepted — everything else silently falls back to `standard` (see [Multi-Listen](#multi-listen)). |
-| `color` | string | `"#43A047"` | Active-tile accent color (CSS color) |
+| `color` | string | `"#43A047"` | Active-tile accent color (CSS color). Not in the visual editor, which in Home Assistant 2026.9 shows its colour field black for every value. |
 | `icon_map` | object | `{}` | Per-summary icon override, keyed by article name (filename or URL). Takes precedence over the catalog/mapping. |
 | `icon_base_url` | string | `/local/shopping-list-card` | Base path for local SVG icons (items/ and categories/ subfolders) |
 | `category_icon_mode` | string | `"inline"` | Category icon source: `inline` (local SVG with built-in animated fallback), `fam`, `local`, `openmoji` |
@@ -354,11 +362,12 @@ That's it — no card edit, no HA Core restart, no redeploy of the card.
 
 ---
 
-## Events (API)
+## Commands (API)
 
-The card fires these via the WebSocket `fire_event` command (HA 2026.x removed
-the `homeassistant.fire_event` *service*). You can also fire them from
-**Developer Tools → Events** for testing or scripting.
+The card sends every user action as a command through the helper
+`input_text.einkaufsliste_command` (wire format below). Admins can send the
+same commands as HA bus events from **Developer Tools → Events**, for testing
+or scripting; the backend accepts both.
 
 | Event | Payload | Effect |
 |-------|---------|--------|
@@ -370,6 +379,26 @@ the `homeassistant.fire_event` *service*). You can also fire them from
 | `einkaufsliste_clear_all` | `{list?}` | Empty the (entire / given) list |
 | `einkaufsliste_import` | `{from_entity?}` | One-shot migration from a native `todo` entity (default `todo.einkaufsliste`) |
 | `einkaufsliste_reload_catalog` | `{}` | Reload `artikel_katalog.json` and re-categorize all items |
+
+### Wire format on the helper
+
+Home Assistant reports a helper value only when it changes, and limits
+`input_text` to 255 characters. The card therefore writes every command in
+this compact form:
+
+```json
+{"e": "add", "d": {"s": "Milch", "q": 2}, "n": "m6k2f3a11"}
+```
+
+- `e` — the event name without its `einkaufsliste_` prefix
+- `d` — the payload with short field names (`s` summary, `q` quantity,
+  `l` list, `u` uid, `st` status, `c` category, `i` icon); values equal to
+  the default are left out
+- `n` — a token that differs for every command. Without it, a command
+  identical to the one still waiting in the helper (a second tap before the
+  backend had cleared it) changed nothing and was not delivered.
+
+The backend reads only `e` and `d`.
 
 ### Quick test (Developer Tools → Events)
 
@@ -417,6 +446,10 @@ If you are moving from the old `todo.einkaufen` / `todo.einkaufsliste` setup:
 
 ## Troubleshooting
 
+- **The card reports a missing helper** (`input_text.einkaufsliste_command`):
+  the card sends nothing until the helper exists. Create it (see
+  [Installation](#2-backend-appdaemon--required), step 3) and reload the
+  dashboard.
 - **„Sensor … nicht gefunden"** in the card: the AppDaemon backend isn't
   running. Check `appdaemon.log` for import errors and restart the add-on. The
   sensor reappears once AppDaemon finishes `initialize()`.

@@ -11,8 +11,10 @@ limitations:
   all devices) instead of per-device in the card.
 - AppDaemon is single-threaded per app → no multi-device race conditions.
 
-The card talks to this backend exclusively via HA events and reads the list from
-a single sensor:
+The card talks to this backend through the helper
+`input_text.einkaufsliste_command` (it writes each command as compact JSON
+into it) or, like any admin, through HA events, and reads the list from a
+single sensor:
 
 ```
 sensor.einkaufsliste_backend
@@ -66,8 +68,12 @@ access / SSH).
    The persistent list is written to `data_dir` (default
    `/config/appdaemon_data/einkaufsliste/`); the directory is created
    automatically on first run.
-4. Restart the AppDaemon add-on (Settings → Apps → AppDaemon → ⋯ → Restart).
-5. Confirm in the AppDaemon log (`appdaemon.log`) that it says:
+4. Create the **command helper** `input_text.einkaufsliste_command`
+   (Settings → Devices & services → Helpers → Text, name `Einkaufsliste
+   Command`, maximum length 255). The card sends its commands through it;
+   without it the card cannot send anything.
+5. Restart the AppDaemon add-on (Settings → Apps → AppDaemon → ⋯ → Restart).
+6. Confirm in the AppDaemon log (`appdaemon.log`) that it says:
    `Einkaufsliste backend started (N items, catalog 2026-07-30)`.
    The sensor `sensor.einkaufsliste_backend` now exists.
 
@@ -80,9 +86,11 @@ AppDaemon restart (see below).
 
 ## Events (API)
 
-The card fires these via the WebSocket `fire_event` command (HA 2026.x removed
-the `homeassistant.fire_event` *service*). You can also fire them from
-**Developer Tools → Events** for testing:
+Admins can fire these from **Developer Tools → Events** for testing. The card
+itself does not fire events: users without admin rights cannot, so it writes
+each command as compact JSON into `input_text.einkaufsliste_command` (format:
+`{"e": "add", "d": {"s": "Milch"}}`; see "Command channel" in the module
+docstring). The backend accepts both.
 
 | Event | Payload | Effect |
 |-------|---------|--------|
