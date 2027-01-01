@@ -1,4 +1,4 @@
-// Shopping List Card v2.6.1 — AppDaemon backend edition (local SVG icons).
+// Shopping List Card v2.6.2 — AppDaemon backend edition (local SVG icons).
 //
 // Source of truth is not a native HA `todo.*` entity but the AppDaemon
 // middleware backend that publishes `sensor.einkaufsliste_backend`. The card
@@ -58,6 +58,13 @@
 //   - New stem fallback after the exact lookups: manual variants like
 //     "Wirsing gefroren" pick up the "Wirsing" icon instead of falling
 //     through to the category icon. Exact and explicit entries always win.
+// v2.6.2: toggle idempotency and lookup hardening.
+//   - Toggles carry the target status explicitly, so a replayed command
+//     (a second tap before the backend echo, or a second device) sets the
+//     same status instead of flipping the item back.
+//   - icon_map/mapping.json lookups only consider own properties: an
+//     article literally named "constructor" or "toString" no longer
+//     resolves to an inherited Object member.
 //
 // Config:
 //   type:     custom:shopping-list-card
@@ -1209,9 +1216,13 @@ class ShoppingListCard extends HTMLElement {
   // normalization collision ("Käse" and "Kaese" collapse alike).
   _normLookup(map, summary) {
     if (!map || typeof map !== "object") return null;
-    if (map[summary]) return map[summary];
+    // Own properties only: a bare map[summary] also finds inherited members
+    // ("constructor", "toString", "__proto__" on any plain object — all
+    // truthy!) and would hand them back as an icon value for an article
+    // literally named that.
+    if (Object.prototype.hasOwnProperty.call(map, summary)) return map[summary];
     const lower = String(summary ?? "").toLowerCase();
-    if (map[lower]) return map[lower];
+    if (Object.prototype.hasOwnProperty.call(map, lower)) return map[lower];
     let idx = this._normIdxCache.get(map);
     if (!idx) {
       idx = new Map();
@@ -1588,7 +1599,15 @@ class ShoppingListCard extends HTMLElement {
 
   _toggleItem(item) {
     if (!this._hass || !item) return;
-    this._fireEvent("einkaufsliste_toggle", { uid: item.uid });
+    // v2.6.2: send the TARGET status explicitly. Without it the backend
+    // flips the item, so a second tap before the backend echo arrived (or
+    // a second device toggling the same item) flipped it back. With the
+    // explicit status the command is idempotent: replays set the same
+    // status instead of toggling (backend: _on_toggle "status?").
+    this._fireEvent("einkaufsliste_toggle", {
+      uid: item.uid,
+      status: item.status === "needs_action" ? "completed" : "needs_action",
+    });
     this._haptic(item.status === "needs_action" ? 60 : 40);
   }
 
