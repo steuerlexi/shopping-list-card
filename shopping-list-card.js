@@ -1,4 +1,4 @@
-// Shopping List Card v2.6.0 — AppDaemon backend edition (local SVG icons).
+// Shopping List Card v2.6.1 — AppDaemon backend edition (local SVG icons).
 //
 // Source of truth is not a native HA `todo.*` entity but the AppDaemon
 // middleware backend that publishes `sensor.einkaufsliste_backend`. The card
@@ -51,6 +51,13 @@
 //   - The visual editor offers the documented options instead of two.
 //   - A missing `input_text.einkaufsliste_command` helper is reported inside
 //     the card, instead of as an error toast on the first tap.
+// v2.6.1: icon lookup robustness.
+//   - icon_map and mapping.json keys are now also matched in a normalized
+//     form (lowercased, umlauts transliterated, separators stripped), so a
+//     single entry covers "Bio-Beutel", "Bio Beutel" and "BIO BEUTEL" alike.
+//   - New stem fallback after the exact lookups: manual variants like
+//     "Wirsing gefroren" pick up the "Wirsing" icon instead of falling
+//     through to the category icon. Exact and explicit entries always win.
 //
 // Config:
 //   type:     custom:shopping-list-card
@@ -300,6 +307,13 @@ class ShoppingListCard extends HTMLElement {
     // refresh clears them. That keeps newly-added /local/ SVGs and mapping.json
     // changes discoverable while avoiding repeated work during renders.
     this._translitCache = new Map();
+    // v2.6.1: normalized-key caches for icon lookup. _normKeyCache memoizes
+    // the canonical form of a word; _normIdxCache/_stemIconIdxCache are
+    // WeakMaps keyed by the source map object (config icon_map, mapping.json,
+    // built-in ICON_MAP), so indexes rebuild only when the source changes.
+    this._normKeyCache = new Map();
+    this._normIdxCache = new WeakMap();
+    this._stemIconIdxCache = new WeakMap();
     this._categoryCache = new Map();
     this._svgTextCache = new Map();
     this._svgInFlight = new Map();
@@ -597,22 +611,27 @@ class ShoppingListCard extends HTMLElement {
   _resolveItemIconFile(item) {
     const summary = item?.summary || "";
     const lower = String(summary).toLowerCase();
-    // 1. explicit config override
-    const cfg = this.config?.icon_map || {};
-    if (cfg[summary] || cfg[lower]) return cfg[summary] || cfg[lower];
+    // 1. explicit config override (exact key, then normalized key)
+    const cfgVal = this._normLookup(this.config?.icon_map, summary);
+    if (cfgVal) return cfgVal;
     // 2. backend icon field (bare filename only — never a URL or path)
     const backendIcon = item?.icon;
     if (backendIcon && typeof backendIcon === "string" && /^[\w.-]+\.(svg|png|jpg|jpeg)$/i.test(backendIcon)) {
       return backendIcon;
     }
-    // 3. mapping.json
-    if (this._itemIconMapping[summary]) return this._itemIconMapping[summary];
-    if (this._itemIconMapping[lower]) return this._itemIconMapping[lower];
+    // 3. mapping.json (exact key, then normalized key)
+    const mappingVal = this._normLookup(this._itemIconMapping, summary);
+    if (mappingVal) return mappingVal;
     // 4. built-in icon map for local SVG filenames (overrides the automatic guess)
     for (const [key, val] of this._iconMapEntries) {
       if (lower.includes(key) && /\.(svg|png|jpg|jpeg)$/i.test(String(val))) return String(val);
     }
-    // 5. exact filename guess from summary (e.g. "Erdbeeren" -> "erdbeeren.svg")
+    // 5. stem fallback (v2.6.1): manual variants ("Wirsing gefroren") and
+    //    inflected forms no exact lookup caught. Runs before the slug guess
+    //    so a related known icon wins over a filename guess that 404s.
+    const stemVal = this._stemIconMatch(summary);
+    if (stemVal) return stemVal;
+    // 6. exact filename guess from summary (e.g. "Erdbeeren" -> "erdbeeren.svg")
     const guessed = lower.replace(/\s+/g, "_").replace(/[ä]/g, "ae").replace(/[ö]/g, "oe").replace(/[ü]/g, "ue").replace(/[ß]/g, "ss").replace(/[^a-z0-9_]/g, "") + ".svg";
     return guessed;
   }
@@ -1086,7 +1105,7 @@ class ShoppingListCard extends HTMLElement {
 
   _renderItemIcon(container, item, size, lazy = false) {
     const summary = item?.summary || "";
-    const override = this.config.icon_map?.[summary] || this.config.icon_map?.[String(summary).toLowerCase()];
+    const override = this._normLookup(this.config.icon_map, summary);
     let iconValue = override;
     if (!iconValue) {
       const backendIcon = item?.icon;
@@ -1169,6 +1188,79 @@ class ShoppingListCard extends HTMLElement {
       }
     }
     return s;
+  }
+
+  // v2.6.1: canonical lookup key for icon maps — lowercased, umlauts
+  // transliterated, every non-alphanumeric stripped. "Bio-Beutel", "Bio
+  // Beutel" and "BIO BEUTEL" all collapse to "biobeutel", so one config
+  // entry covers every spelling variant.
+  _normKey(s) {
+    const key = String(s ?? "");
+    if (this._normKeyCache.has(key)) return this._normKeyCache.get(key);
+    const out = this._translit(key).replace(/[^a-z0-9]/g, "");
+    this._normKeyCache.set(key, out);
+    return out;
+  }
+
+  // Value lookup in a plain {key: value} icon map: exact keys first (raw,
+  // then lowercased — the historical behaviour), then a normalized-key pass
+  // over a per-source index. The index is a WeakMap keyed by the map object,
+  // so it rebuilds only when the source itself changes. First key wins on a
+  // normalization collision ("Käse" and "Kaese" collapse alike).
+  _normLookup(map, summary) {
+    if (!map || typeof map !== "object") return null;
+    if (map[summary]) return map[summary];
+    const lower = String(summary ?? "").toLowerCase();
+    if (map[lower]) return map[lower];
+    let idx = this._normIdxCache.get(map);
+    if (!idx) {
+      idx = new Map();
+      for (const [k, v] of Object.entries(map)) {
+        const nk = this._normKey(k);
+        if (nk && !idx.has(nk)) idx.set(nk, v);
+      }
+      this._normIdxCache.set(map, idx);
+    }
+    const n = this._normKey(summary);
+    return n ? (idx.get(n) ?? null) : null;
+  }
+
+  // Stem index for one icon source: [stem, value] pairs, longest stem first.
+  // WeakMap-cached per source object (see _normLookup).
+  _stemIconIndex(map) {
+    let idx = this._stemIconIdxCache.get(map);
+    if (!idx) {
+      idx = [];
+      for (const [k, v] of Object.entries(map)) {
+        const stem = this._stem(k);
+        // Same >=4-char guard as the category stem index: prevents short
+        // stems ("ei" from "Eier") from matching far too broadly.
+        if (stem && stem.length >= 4) idx.push([stem, String(v)]);
+      }
+      idx.sort((a, b) => b[0].length - a[0].length);
+      this._stemIconIdxCache.set(map, idx);
+    }
+    return idx;
+  }
+
+  // Stem-based icon fallback (v2.6.1), mirroring the category stem pass in
+  // _getItemCategory: transliterate the summary and look for a known icon
+  // key's stem inside it. Catches manual variants ("Wirsing gefroren" ->
+  // stem "wirsing") and inflection mismatches ("Brezel" -> stem "brezel"
+  // from key "Brezeln"). Only consulted after every exact/normalized lookup
+  // missed, so explicit entries always win. Sources run in icon resolution
+  // order: config icon_map, mapping.json, built-in ICON_MAP.
+  _stemIconMatch(summary) {
+    const n = this._translit(String(summary ?? ""));
+    if (n.length < 4) return null;
+    const sources = [this.config?.icon_map, this._itemIconMapping, this._iconMap];
+    for (const map of sources) {
+      if (!map || typeof map !== "object") continue;
+      for (const [stem, val] of this._stemIconIndex(map)) {
+        if (n.includes(stem)) return val;
+      }
+    }
+    return null;
   }
 
   _getItemCategory(text) {

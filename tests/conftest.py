@@ -275,20 +275,23 @@ def make_items():
     ]
 
 
-def attach_hass(page, items=None, state="3", title="Test", command_helper=True):
+def attach_hass(page, items=None, state="3", title="Test", command_helper=True,
+                icon_map=None):
     """Setzt hass auf der Card und zeichnet die callService-Aufrufe auf.
 
     title=None laesst die Option weg (keine Ueberschrift), command_helper=False
-    laesst den Command-Helfer fehlen.
+    laesst den Command-Helfer fehlen, icon_map setzt die Karten-Option
+    icon_map (dict oder None).
     Rueckgabe: die Liste window.__sent im Browser.
     """
     page.evaluate(
-        """([items, state, title, commandHelper]) => {
+        """([items, state, title, commandHelper, iconMap]) => {
             window.__sent = [];
             const card = document.getElementById('card');
             const config = { entity: 'sensor.einkaufsliste_backend',
                              list: 'standard' };
             if (title !== null) config.title = title;
+            if (iconMap) config.icon_map = iconMap;
             card.setConfig(config);
             const states = { 'sensor.einkaufsliste_backend': {
                 state: state, attributes: { items: items } } };
@@ -309,7 +312,8 @@ def attach_hass(page, items=None, state="3", title="Test", command_helper=True):
                 },
             };
         }""",
-        [items if items is not None else make_items(), state, title, command_helper],
+        [items if items is not None else make_items(), state, title,
+         command_helper, icon_map],
     )
     page.wait_for_timeout(800)
 
