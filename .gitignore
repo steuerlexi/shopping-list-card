@@ -26,3 +26,4 @@ __pycache__/
 /icons-staging/categories/
 !/icons-staging/.gitkeep
 !/icons-staging/CHECKLIST.md
+deploy-*.zip
