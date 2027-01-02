@@ -510,6 +510,28 @@ Kategorie-Fixes (Backlog und Backend jetzt konsistent):
   fiel deshalb trotz Katalog-Eintrag auf das Kategorie-Icon zurueck.
   Prezedenz fuer lokale Dateinamen im Katalog: Bratwuerstchen.
 
+## Icon-Batch 2027-01-02 (selbst erzeugte Flat-SVGs)
+
+Die 56 Artikel ohne eigenes Server-SVG bekamen handgebaute Flat-Icons
+(tools/generate_icons.py, einheitliche Palette, 512x512, wie salami.svg).
+Die Dateien liegen in `icons-staging/items/` und werden beim naechsten
+Upload auf den Server genommen — bis dahin degradieren die betroffenen
+Artikel sauber auf das Kategorie-Icon. Nach dem Upload gilt: **jeder
+Katalogartikel rendert sein eigenes Icon.**
+
+Betroffen sind: Ingwer, Rhabarber, Spitzkohl, Heidelbeeren, Feige, Dill,
+Petersilie, Brezeln, Milchreis, Pudding, Calamari, Mortadella, Bregenwurst,
+Kaviar, Bruehe, Kapern, Gewuerze, Cornflakes, Muesli, Muesliriegel, Griess,
+Zwieback, Bruehwuerfel, Essiggurken, Oliven, Sauerkraut, TK-Beeren,
+Gemuesepfanne, Sekt, Ayran, Zahnbuerste, Biobeutel, Geschirrtabs,
+Spuelschwamm, Batterien, Zahnseide, Wattestaebchen, Sonnencreme,
+Haarspuelung, Haargel, Rasierschaum, Vitamine, Backpapier, Gluehbirne,
+Kerze, Handschuhe, Deo, Rasierklingen, Medikamente, Make-up, Hustensaft,
+Desinfektionsmittel, Streichhoelzer, Lakritz, Lutscher, Trockenobst
+(und Salami aus dem 2027-01-01-Batch). Tests:
+tests/test_catalog_generated_icons.py; Verdrahtung im Katalog via
+"icon": "<dateiname>.svg".
+
 ---
 
 ## Fallback
