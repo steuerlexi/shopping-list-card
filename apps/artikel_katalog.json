@@ -1,7 +1,7 @@
 {
-  "version": "2026-11-29-b",
-  "icon_format": "openmoji_hex",
-  "icon_url": "https://cdn.jsdelivr.net/npm/openmoji@latest/color/svg/{hex}.svg",
+  "version": "2027-01-02-dedicated-icons",
+  "icon_format": "local_svg",
+  "icon_url": "/local/shopping-list-card/items/{file}.svg",
   "categories": [
     {"id": "obst_gemuese",       "name": "Obst & Gemüse",                    "icon": "1F955", "color": "#E67E22"},
     {"id": "brot_backwaren",     "name": "Brot & Backwaren",                  "icon": "1F35E", "color": "#D35400"},
