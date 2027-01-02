@@ -100,7 +100,10 @@ import pytest
     ("Alufolie", "alufolie.svg"),
     ("Schokolade", "schokolade.svg"),
     ("Kekse", "kekse.svg"),
-    ("Nüsse", "nuesse.svg")
+    ("Nüsse", "nuesse.svg"),
+    ("Wirsing", "wirsing.svg"),
+    ("Putensteak", "putensteak.svg"),
+    ("Schweinesteak", "schweinesteak.svg"),
 ])
 def test_catalog_article_uses_its_dedicated_svg(bk, name, expected):
     """Jeder umgestellte Artikel zeigt auf sein eigenes SVG, nicht auf einen
