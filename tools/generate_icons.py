@@ -6,6 +6,13 @@ externen Referenzen, keine Skripte/Handler — genau wie salami.svg und die
 Staging-Regeln (CHECKLIST.md). Palette ist Set-weit einheitlich, damit die
 neuen Icons neben den Flaticon-Dateien wirken.
 
+Die Karten-Kachel skaliert jedes Icon per preserveAspectRatio auf die
+Kachel; fuellt die Zeichnung den 512er-Canvas nicht, erscheint sie kleiner
+als die (canvas-fuellenden) Flaticon-Dateien. Deshalb misst main() pro
+Datei die Content-BBox via Chromium (Playwright) und skaliert den Inhalt
+so, dass er ~94 % des Canvas fuellt (FILL). Ohne Playwright bleibt der
+Frueher-Stand (volles Canvas-Attribut, Inhalt ggf. kleiner).
+
 Aufruf:  python3 tools/generate_icons.py          # schreibt icons-staging/items/
 """
 from __future__ import annotations
@@ -49,9 +56,59 @@ def ST(d, c, w):
 def HIL(cx, cy, rx, ry, rot=0):
     return E(cx, cy, rx, ry, CREAM, rot=rot, op="0.45")
 
-def svg(inner):
+def svg(inner, scale=None):
+    """Wrapt den Inhalt optional in eine zentrierte Scale-Transform.
+
+    Die Karte rendert jedes Item-Icon inline und skaliert es mit
+    preserveAspectRatio="xMidYMid meet" auf die Kachel. Fuellt die
+    Zeichnung den 512er-Canvas nicht annaehernd (Flaticon-Dateien tun
+    das), erscheint das Icon in der Kachel kleiner als die alten.
+    Deshalb: Content-BBox per Chromium messen und die Zeichnung so
+    skalieren, dass sie ~94 % des Canvas ausfuellt. Skaliert wird um
+    (256,256), damit Zentrierung und Strichbreiten proportional bleiben.
+    """
+    if scale is not None and abs(scale - 1.0) > 0.005:
+        inner = '<g transform="translate(256 256) scale(%g) translate(-256 -256)">%s</g>' % (scale, inner)
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" '
             'height="512">' + inner + "</svg>")
+
+# Ziel-Fuellgrad des Canvas nach BBox-Skalierung (Kachel-Render)
+FILL = 0.94
+
+def measure_scales(icons):
+    """Content-BBox je Icon via Chromium; liefert Scale-Faktoren.
+
+    Ohne Playwright/Chromium: leeres Dict -> Dateien bleiben unskaliert
+    (weiterhin gueltig, nur in der Kachel kleiner).
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+        import glob as _glob
+        hits = sorted(_glob.glob(os.path.expanduser("~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome")))
+        if not hits:
+            return {}
+        out = {}
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(headless=True, executable_path=hits[-1],
+                                   args=["--no-sandbox", "--disable-dev-shm-usage"])
+            pg = b.new_page()
+            for fn, inner in icons.items():
+                pg.set_content('<body style="margin:0">' + svg(inner) + "</body>")
+                out[fn] = pg.evaluate(
+                    "() => { const s = document.querySelector('svg');"
+                    " const b = s.getBBox(); return [b.width, b.height]; }")
+            b.close()
+        scales = {}
+        for fn, (w, h) in out.items():
+            m = max(w or 0, h or 0)
+            if m <= 0:
+                continue
+            s = 512.0 * FILL / m
+            scales[fn] = max(0.5, min(3.0, s))
+        return scales
+    except Exception as e:
+        print("BBox-Skalierung uebersprungen (Playwright/Chromium fehlt: %s)" % e)
+        return {}
 
 def leaf(cx, cy, ln, c=GREEN, rot=0, wd=None):
     wd = (wd or int(ln * 0.42))
@@ -194,6 +251,16 @@ I["bruehe.svg"] = (pot(MET_D, MET) + steam(256, 180, GRAY)
     + E(256, 268, 82, 24, ORANGE) + ST("M196 340 q30 18 60 6", MET, 14))
 
 # ---- Fleisch & Fisch -----------------------------------------------
+I["salami.svg"] = ('<g transform="rotate(-30 256 256)">'
+    '<rect x="106" y="206" width="300" height="100" rx="50" fill="#C0392B"/>'
+    '<rect x="126" y="218" width="256" height="34" rx="17" fill="#D9544A"/>'
+    '<circle cx="160" cy="268" r="11" fill="#F6DCC6"/><circle cx="210" cy="260" r="8" fill="#F6DCC6"/>'
+    '<circle cx="258" cy="274" r="12" fill="#F6DCC6"/><circle cx="306" cy="262" r="8" fill="#F6DCC6"/>'
+    '<circle cx="350" cy="270" r="9" fill="#F6DCC6"/></g>'
+    '<circle cx="350" cy="312" r="82" fill="#8E2A20"/><circle cx="350" cy="312" r="64" fill="#E2685C"/>'
+    '<circle cx="328" cy="292" r="13" fill="#F6DCC6"/><circle cx="372" cy="320" r="10" fill="#F6DCC6"/>'
+    '<circle cx="340" cy="336" r="8" fill="#F6DCC6"/><circle cx="368" cy="288" r="7" fill="#F6DCC6"/>')
+# (ursprünglich handgebaut 2027-01-01, in den Generator ueberfuehrt)
 I["calamari.svg"] = (PT("M256 84 q74 0 74 92 v76 h-148 v-76 q0 -92 74 -92 Z", CREAM)
     + ST("M196 254 q-8 54 -40 62", PINK, 20) + ST("M232 254 q-4 62 -28 78", PINK, 20)
     + ST("M280 254 q4 62 28 78", PINK, 20) + ST("M316 254 q8 54 40 62", PINK, 20)
@@ -375,11 +442,12 @@ I["streichhoelzer.svg"] = (ST("M168 378 L224 210", TAN, 22) + ST("M256 382 L256 
 
 def main():
     if not os.path.isdir(OUT): os.makedirs(OUT)
+    scales = measure_scales(I)
     for fn, inner in sorted(I.items()):
         path = os.path.join(OUT, fn)
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write(svg(inner))
-    print("%d Dateien geschrieben nach %s" % (len(I), OUT))
+            fh.write(svg(inner, scales.get(fn)))
+    print("%d Dateien geschrieben nach %s (%d per BBox skaliert)" % (len(I), OUT, len(scales)))
     return 0
 
 if __name__ == "__main__":
