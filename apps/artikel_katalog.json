@@ -77,7 +77,7 @@
     {"name": "Tofu",         "aliases": ["Seitan"],                                  "category": "fleisch_fisch",     "icon": "1F96C"},
     {"name": "Calamari",     "aliases": [],                                          "category": "fleisch_fisch",     "icon": "1F991"},
     {"name": "Aufschnitt",   "aliases": ["Wurstaufschnitt", "Fleischwurst"],         "category": "fleisch_fisch",     "icon": "1F969"},
-    {"name": "Salami",       "aliases": [],                                          "category": "fleisch_fisch",     "icon": "1F953"},
+    {"name": "Salami",       "aliases": [],                                          "category": "fleisch_fisch",     "icon": "salami.svg"},
     {"name": "Mortadella",   "aliases": [],                                          "category": "fleisch_fisch",     "icon": "1F356"},
     {"name": "Bregenwurst",  "aliases": ["Bregenwurst Aldi"],                        "category": "fleisch_fisch",     "icon": "1F32D"},
     {"name": "Bratwürstchen","aliases": ["Bratwurst", "Würstchen"],                   "category": "fleisch_fisch",     "icon": "bratwurst.svg"},
