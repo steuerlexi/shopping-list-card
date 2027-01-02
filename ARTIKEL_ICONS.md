@@ -502,6 +502,16 @@ Kategorie-Fixes (Backlog und Backend jetzt konsistent):
 
 ---
 
+## Icon-Wechsel (2027-01)
+
+- **Salami**: `1F953` (Bacon, OpenMoji-Hex) → `salami.svg` (lokales SVG,
+  liegt in `icons-staging/items/`). Die Karten-Aufloesung ignoriert
+  Hex-Werte im Icon-Feld (Step 2 nimmt nur blossen Dateinamen), Salami
+  fiel deshalb trotz Katalog-Eintrag auf das Kategorie-Icon zurueck.
+  Prezedenz fuer lokale Dateinamen im Katalog: Bratwuerstchen.
+
+---
+
 ## Fallback
 
 Artikel, die in keinem der obigen Mappings erkannt werden, erhalten das Standard-Icon `1F6D2` (Shopping Cart).
